@@ -1,0 +1,291 @@
+--- a/runtime/src/exi.cpp
++++ b/runtime/src/exi.cpp
+@@ -9,6 +9,8 @@
+ #include <starlet/card/card.hpp>
+ 
+ #include <array>
++#include <cstdlib>
++#include <vector>
+ #include <atomic>
+ #include <condition_variable>
+ #include <cstdio>
+@@ -40,7 +42,28 @@
+     unsigned header = 0;
+     std::string uart;
+ 
++
++    std::vector<std::uint8_t> western, japanese;
++    unsigned diagnostic_reads=0;
++    static std::vector<std::uint8_t> load_font(const char* dir,const char* name,std::size_t limit) {
++        std::string path=std::string(dir)+"/"+name;
++        std::FILE* f=std::fopen(path.c_str(),"rb");
++        if (!f) return {};
++        std::vector<std::uint8_t> data(limit);
++        std::size_t n=std::fread(data.data(),1,limit,f);
++        bool valid=n>=16 && !std::ferror(f) && std::fgetc(f)==EOF && !std::memcmp(data.data(),"Yay0",4);
++        std::fclose(f);
++        if (!valid) return {};
++        data.resize(n);
++        return data;
++    }
+     IplChip() {
++        if (const char* dir=std::getenv("PILOT_IPL_FONT_DIR")) {
++            japanese=load_font(dir,"font_japanese.bin",0x1fcf00-0x1aff00);
++            western=load_font(dir,"font_western.bin",0x200000-0x1fcf00);
++            log("pilot EXI IPL fonts: western %zu, Japanese %zu bytes\n",western.size(),japanese.size());
++        }
++
+         sram[0x12] = 0;      // language: English
+         sram[0x13] = 0x04;   // flags: stereo
+         checksum();
+@@ -97,7 +120,15 @@
+                 out[i] = at < 64 ? sram[at] : 0;
+             }
+         } else if (!(command & 0x20000000u)) {
+-            // IPL ROM: no image is shipped; reads return zeros.
++
++            std::uint32_t address=((command>>6)&0x1fffffu)+position;
++            if (diagnostic_reads++<2) log("pilot EXI IPL read at %08x, %zu bytes\n",address,n);
++            for(std::size_t i=0;i<n;i++) {
++                std::uint32_t a=address+static_cast<std::uint32_t>(i);
++                if(a>=0x1fcf00 && a-0x1fcf00<western.size())out[i]=western[a-0x1fcf00];
++                else if(a>=0x1aff00 && a-0x1aff00<japanese.size())out[i]=japanese[a-0x1aff00];
++            }
++
+             position += static_cast<std::uint32_t>(n);
+         }
+     }
+--- a/frontend/src/frontend.cpp
++++ b/frontend/src/frontend.cpp
+@@ -1,4 +1,5 @@
+ #include "gcrt/frontend.hpp"
++#include "pixel_controls.hpp"
+ 
+ #include "gcrt/devices.hpp"
+ #include "gcrt/gcrt.hpp"
+@@ -232,16 +233,6 @@
+ 
+ } // namespace overlay
+ #endif
+-
+-// SDL's events on the thread that owns them; exits once a quit is requested.
+-void poll_quit() {
+-#ifdef PORT_HAS_OVERLAY
+-    starlet::host::poll_events([](const SDL_Event& e) { overlay::event(e); });
+-#else
+-    starlet::host::poll_events();
+-#endif
+-    if (starlet::host::quit_requested()) starlet::host::exit_now(0);
+-}
+ 
+ void write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba, int width, int height);
+ 
+@@ -403,32 +394,40 @@
+     bool navigating = false;
+     std::uint64_t start = now_ns();
+ 
+-    // GameCube places on the handheld: A south, B west, X east, Y north; L the left shoulder or
+-    // trigger, R the right trigger, Z the right shoulder; axial stick dead zone of 12%.
++    // The Pixel II SDL mapping follows its printed face buttons. L/R are the top
++    // shoulders and R2 is GameCube Z, matching the handheld's existing layout.
+     static starlet::host::GameCubeMapping mapping() {
+         using starlet::host::bit;
+         using starlet::host::Input;
+         starlet::host::GameCubeMapping m;
+         m.a = bit(Input::south);
+-        m.b = bit(Input::west);
+-        m.x = bit(Input::east);
++        m.b = bit(Input::east);
++        m.x = bit(Input::west);
+         m.y = bit(Input::north);
+         m.start = bit(Input::start);
+-        m.z = bit(Input::right_shoulder);
++        m.z = bit(Input::right_trigger);
+         m.up = bit(Input::dpad_up);
+         m.down = bit(Input::dpad_down);
+         m.left = bit(Input::dpad_left);
+         m.right = bit(Input::dpad_right);
+-        m.l = bit(Input::left_shoulder) | bit(Input::left_trigger);
+-        m.r = bit(Input::right_trigger);
++        m.l = bit(Input::left_shoulder);
++        m.r = bit(Input::right_shoulder);
+         m.trigger_threshold = 24000;
+-        m.trigger_left = {true, true};
+-        m.trigger_right = {true, false};
++        m.trigger_left = {false, true};
++        m.trigger_right = {false, true};
+         m.main_stick = {starlet::host::StickResponse::Shape::axial, 3932, false, 32768.f, false, 100};
+         m.c_stick = m.main_stick;
+         return m;
+     }
+     std::unique_ptr<starlet::host::Controllers> controllers;
++    pixel_controls::ExitChord exit_chord;
++    void event(const SDL_Event& e) {
++        if (e.type == SDL_CONTROLLERDEVICEADDED) open_controllers();
++        if (controllers && exit_chord.update(e, controllers->instance_id(0))) {
++            log("Controller 1: START+SELECT exit requested\n");
++            starlet::host::request_quit();
++        }
++    }
+     // SDL's controller state changes only when events are pumped (once per field, in the
+     // retrace handler), so the port 0 state is sampled there instead of on every SI poll.
+     PadState sampled;
+@@ -461,7 +460,14 @@
+         if (overlay::captured()) return p;
+ #endif
+         static const starlet::host::GameCubeMapping layout = mapping();
+-        const auto pad = starlet::host::to_gamecube(controllers->state(0), layout);
++        const auto source = controllers->state(0);
++        using starlet::host::Input;
++        constexpr auto exit_buttons = starlet::host::bit(Input::start) | starlet::host::bit(Input::back);
++        if ((source.buttons & exit_buttons) == exit_buttons) {
++            starlet::host::request_quit();
++            return p;
++        }
++        const auto pad = pixel_controls::read(source, layout);
+         std::uint16_t b = pad.buttons;
+         p.stick_x = static_cast<std::uint8_t>(128 + pad.stick_x);
+         p.stick_y = static_cast<std::uint8_t>(128 + pad.stick_y);
+@@ -485,6 +491,16 @@
+     }
+ };
+ 
++void poll_quit(Pads& pads) {
++    starlet::host::poll_events([&pads](const SDL_Event& event) {
++        pads.event(event);
++#ifdef PORT_HAS_OVERLAY
++        overlay::event(event);
++#endif
++    });
++    if (starlet::host::quit_requested()) starlet::host::exit_now(0);
++}
++
+ void write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba, int width, int height) {
+     FILE* f = std::fopen(path.c_str(), "wb");
+     if (!f) return;
+@@ -541,7 +557,7 @@
+ // bar (first launch, new lists, driver updates): beside the running game a Mali link
+ // stalls the GL thread, and draws of programs not built yet are skipped. Programs
+ // missing from every list then build in the background.
+-void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
++void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window, Pads& pads) {
+     auto s = renderer.program_builder();
+     while (s.running && !s.planned) {
+         SDL_Delay(10);
+@@ -551,7 +567,7 @@
+         const std::uint64_t start = now_ns();
+         log("Preparing %zu shaders\n", s.to_build);
+         for (; s.running && !s.lists_done; s = renderer.program_builder()) {
+-            poll_quit();
++            poll_quit(pads);
+             draw_progress(window, double(s.finished) / double(s.to_build));
+             SDL_Delay(30);
+         }
+@@ -562,7 +578,7 @@
+ 
+ // The game's code from the player's disc: cache/<ID>.gcbe while it was made from this
+ // disc's executable by this translator, otherwise translated now with a progress bar.
+-bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
++bool translated_program(SDL_Window* window, Pads& pads, const GameInfo& game, const std::string& disc_path,
+                         const std::string& cache, Program& program, std::string& error) {
+     std::array<std::uint8_t, 0x440> header;
+     std::vector<std::uint8_t> dol;
+@@ -595,7 +611,7 @@
+             finished = true;
+         });
+         while (!finished) {
+-            poll_quit();
++            poll_quit(pads);
+             draw_progress(window, double(done) / double(std::max<std::size_t>(1, total)));
+             SDL_Delay(16);
+         }
+@@ -690,6 +706,7 @@
+ #endif
+ 
+     Display display(game.title, windowed);
++    pads.open_controllers();
+     log("%s: GL renderer %s, %s\n", game.title, glGetString(GL_RENDERER), glGetString(GL_VERSION));
+     int width = 0, height = 0;
+     SDL_GL_GetDrawableSize(display.window, &width, &height);
+@@ -700,7 +717,7 @@
+ #ifdef GCRT_WITH_GCBE
+     if (!program.functions) {
+         std::string error;
+-        if (!translated_program(display.window, game, disc, cache, program, error)) {
++        if (!translated_program(display.window, pads, game, disc, cache, program, error)) {
+             log("%s: %s\n", game.title, error.c_str());
+             return 1;
+         }
+@@ -751,7 +768,7 @@
+         }
+         SDL_GL_SwapWindow(display.window);
+     });
+-    prepare_programs(renderer, display.window);
++    prepare_programs(renderer, display.window, pads);
+     static StarletRenderer adapter(renderer, game.efb_height);
+     if (const char* d = std::getenv("GCRT_EFB_DUMP")) adapter.efb_dump = d;
+     StarletOptions gx;
+@@ -819,7 +836,7 @@
+             else sampler_start(1000);
+             sampling = true;
+         }
+-        poll_quit();
++        poll_quit(pads);
+         pads.update();
+         if (game.retrace) game.retrace(field);
+         gx_flush();
+--- /dev/null
++++ b/frontend/src/pixel_controls.hpp
+@@ -0,0 +1,52 @@
++#pragma once
++
++#include <SDL.h>
++#include <starlet/host/pad.hpp>
++
++namespace pixel_controls {
++
++// Follow queued button edges so the chord still works if both buttons were released
++// between rendered frames. Only the active player-one controller can request exit.
++class ExitChord {
++public:
++    bool update(const SDL_Event& event, SDL_JoystickID primary) {
++        if (primary != primary_) {
++            primary_ = primary;
++            held_ = 0;
++        }
++        if (event.type == SDL_CONTROLLERDEVICEREMOVED && event.cdevice.which == primary_) {
++            held_ = 0;
++            return false;
++        }
++        if (primary_ < 0 || (event.type != SDL_CONTROLLERBUTTONDOWN && event.type != SDL_CONTROLLERBUTTONUP) ||
++            event.cbutton.which != primary_)
++            return false;
++        unsigned flag = 0;
++        if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) flag = 1;
++        if (event.cbutton.button == SDL_CONTROLLER_BUTTON_START) flag = 2;
++        if (!flag) return false;
++        if (event.type == SDL_CONTROLLERBUTTONDOWN) held_ |= flag;
++        else held_ &= ~flag;
++        return held_ == 3;
++    }
++
++private:
++    SDL_JoystickID primary_ = -1;
++    unsigned held_ = 0;
++};
++
++inline starlet::host::GameCubePad read(const starlet::host::Gamepad& source,
++                                       const starlet::host::GameCubeMapping& layout) {
++    auto result = starlet::host::to_gamecube(source, layout);
++    if (source.connected && !source.left_stick_bound && !result.stick_x && !result.stick_y) {
++        namespace buttons = starlet::host::pad_button;
++        const int x = bool(result.buttons & buttons::right) - bool(result.buttons & buttons::left);
++        const int y = bool(result.buttons & buttons::up) - bool(result.buttons & buttons::down);
++        const int magnitude = x && y ? 70 : 100;
++        result.stick_x = static_cast<std::int8_t>(x * magnitude);
++        result.stick_y = static_cast<std::int8_t>(y * magnitude);
++    }
++    return result;
++}
++
++} // namespace pixel_controls

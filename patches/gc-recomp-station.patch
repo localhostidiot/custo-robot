@@ -1,0 +1,113 @@
+diff --git a/frontend/include/gcrt/frontend.hpp b/frontend/include/gcrt/frontend.hpp
+--- a/frontend/include/gcrt/frontend.hpp
++++ b/frontend/include/gcrt/frontend.hpp
+@@ -21,4 +21,6 @@
+     // Once the overlay is up, on the GL thread with the overlay's lock held: sbc-port-overlay
+     // calls such as spo_screen_open are allowed. Not called without the overlay.
+     void (*overlay_ready)() = nullptr;
++    bool round_fractional_viewports = false;
++    unsigned fields_per_present = 1;
+ };
+diff --git a/frontend/src/frontend.cpp b/frontend/src/frontend.cpp
+--- a/frontend/src/frontend.cpp
++++ b/frontend/src/frontend.cpp
+@@ -577,7 +577,15 @@
+     }
+     std::uint8_t sha1[20];
+     gcbe::sha1(dol.data(), dol.size(), sha1);
+-    const std::string path = cache + "/" + std::string(reinterpret_cast<const char*>(header.data()), 6) + ".gcbe";
++    // The exact executable and revision select the acceleration hooks and their separate cache.
++    static constexpr uint8_t supported[] = {0x6a,0x73,0xcd,0x11,0x1e,0xf3,0x49,0xb2,0x0b,0xe2,0x94,0x51,0x1b,0x8c,0x51,0xa8,0xad,0xdf,0xb5,0x0b};
++    const char* setting = std::getenv("GCRT_VI_CREDIT");
++    const char* matrix = std::getenv("GCRT_MATRIX_FAST");
++    const auto explicit_switch = [](const char* v) { return v && (!std::strcmp(v,"0") || !std::strcmp(v,"1")); };
++    const bool requested = explicit_switch(setting) || explicit_switch(matrix);
++    const bool safe = requested && !std::memcmp(header.data(),"GXCE01",6) && !std::memcmp(sha1,supported,sizeof supported);
++    if (requested) log("pixel-speed: %s\n", safe ? "GXCE01 verified; pacing/matrix cache" : "unrecognized image; using original");
++    const std::string path = cache + "/" + std::string(reinterpret_cast<const char*>(header.data()), 6) + (safe ? ".pixel-uploads-v1.gcbe" : ".gcbe");
+     if (!gcbe_cache_valid(path.c_str(), sha1, game.symbols ? 0 : GCBE_FLAG_DISCOVERED)) {
+         gcbe::Request request;
+         request.dol_bytes = std::move(dol);
+@@ -714,5 +722,6 @@
+     sg::GlesLimits limits;
+     limits.efb.height = game.efb_height;
++    if (game.round_fractional_viewports) limits.direct.fractional_viewport = sg::FractionalViewport::round;
+     limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
+     // Recompiled code writes guest RAM without telling the renderer.
+     limits.direct.stamp_resident_copies = true;
+diff --git a/recompiler/a64_backend.cpp b/recompiler/a64_backend.cpp
+--- a/recompiler/a64_backend.cpp
++++ b/recompiler/a64_backend.cpp
+@@ -3285,7 +3285,32 @@
+         a_.br(kT0);
+         return;
+     }
+-    if (!f_.wrap.empty()) {
++    if (f_.wrap == "PixelViCredit" && f_.exact && f_.start == 0x8013f5a8) {
++        const int full = new_label(), original_body = new_label(), done = new_label();
++        a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -16);
++        a_.movx(0, kXC);
++        call_import("cr_vi_credit_begin");
++        jz(0, full, false);
++        jmp(done);
++        bind(full);
++        fix(original_body, F_IMM26);
++        a_.bl(0);
++        a_.movx(0, kXC);
++        call_import("cr_vi_credit_end");
++        bind(done);
++        a_.ldstp(3, true, false, 1, a64::FP, a64::LR, a64::SP, 16);
++        a_.ret();
++        bind(original_body);
++    } else if (f_.wrap == "PixelMatrix" && !f_.exact && (f_.start == 0x80139524 || f_.start == 0x801586ac || f_.start == 0x801586fc)) {
++        const int original = new_label();
++        a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -16);
++        a_.movx(0, kXC);
++        call_import(f_.start == 0x80139524 ? "cr_matrix_try" : f_.start == 0x801586ac ? "cr_pos_upload_try" : "cr_nrm_upload_try");
++        a_.ldstp(3, true, false, 1, a64::FP, a64::LR, a64::SP, 16);
++        jz(0, original, false);
++        a_.ret();
++        bind(original);
++    } else if (!f_.wrap.empty()) {
+         fail("wrap functions are not supported by the translated build");
+         int body = new_label();
+         fix(body, F_ADR);
+diff --git a/recompiler/a64_translate.cpp b/recompiler/a64_translate.cpp
+--- a/recompiler/a64_translate.cpp
++++ b/recompiler/a64_translate.cpp
+@@ -5,6 +5,8 @@
+ #include "program.hpp"
+ 
+ #include <cstdio>
++#include <cstring>
++#include "natives.hpp"
+ 
+ namespace gcbe {
+ 
+@@ -21,6 +23,26 @@
+     else if (!gcr::load_dtk_symbols(request.symbols, symbols, error)) return false;
+     gcr::Config config;
+     if (!request.config.empty() && !gcr::load_config(request.config, config, error)) return false;
++    constexpr char suffix[] = ".pixel-uploads-v1.gcbe";
++    if (request.out.size() >= sizeof(suffix)-1 &&
++        request.out.compare(request.out.size()-sizeof(suffix)+1, sizeof(suffix)-1, suffix) == 0) {
++        static constexpr std::uint8_t supported[] = {0x6a,0x73,0xcd,0x11,0x1e,0xf3,0x49,0xb2,0x0b,0xe2,0x94,0x51,0x1b,0x8c,0x51,0xa8,0xad,0xdf,0xb5,0x0b};
++        std::uint8_t digest[20];
++        sha1(image.bytes().data(), image.bytes().size(), digest);
++        if (std::memcmp(digest,supported,sizeof supported) ||
++            gcr::code_hash(image,0x80139524,51) != 0x665c5ff491e110faull) {
++            error = "speed cache requires the verified GXCE01 executable";
++            return false;
++        }
++        config.wrap[0x80139524] = "PixelMatrix";
++        config.exact.erase(0x80139524);
++        for (const auto address : {0x801586acu, 0x801586fcu}) {
++            config.wrap[address] = "PixelMatrix";
++            config.exact.erase(address);
++        }
++        config.wrap[0x8013f5a8] = "PixelViCredit";
++        config.exact[0x8013f5a8] = true;
++    }
+     gcr::Program program;
+     gcr::ProgramOptions po;
+     po.exact = request.exact;
