@@ -2,10 +2,14 @@
 // The verified GXCE01 SDK VI wait wrapper calls cr_story_mark_frame at entry.
 // Its main-loop caller follows GX_COPY/DONE and precedes drawing the next frame.
 #include "gcrt/gx.hpp"
+#include "gcrt/gx_starlet.hpp"
+#include "field_budget.hpp"
 #include "frame_policy.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+
+bool battle_skip_can_escalate();
 
 namespace {
 // The GX queue owner applies markers and makes both the display-copy and VI
@@ -15,6 +19,7 @@ bool discard_xfb = false;
 const gc_ctx* source = nullptr;
 std::uint32_t thread_id = 0, last_tick = 0;
 frame_skip::Scene last_scene = frame_skip::Scene::none;
+frame_skip::BattleCadence battle;
 bool armed = false;
 unsigned long long outer_fields,marked_fields,foreign_waits,foreign_armed,owner_changes,tick_gaps;
 std::uint32_t last_foreign;
@@ -52,6 +57,7 @@ void frame_skip::mark_frame(gc_ctx* c, Scene scene) {
         marker(false);
         source = nullptr;
         last_scene = Scene::none;
+        battle = {};
         return;
     }
     const auto thread = gcrt::read32(guest_thread);
@@ -61,7 +67,10 @@ void frame_skip::mark_frame(gc_ctx* c, Scene scene) {
     if (scene != last_scene && trace())
         std::fprintf(stderr, "frame-marker: alternating %s at tick %u\n",
                      scene == Scene::combat ? "combat" : "station", tick);
-    const bool discard=contiguous && (tick & 1u);
+    if (scene != last_scene) battle = {};
+    if (!contiguous) gcrt::request_draw_pass();
+    const bool draw = gcrt::begin_draw_pass();
+    const bool discard = contiguous && !draw;
     if(source && (source!=c || thread_id!=thread)) ++owner_changes;
     else if(source && tick-last_tick!=1) ++tick_gaps;
     marker(discard);
@@ -82,4 +91,8 @@ extern "C" void cr_story_complete_xfb() { discard_xfb = false; }
 extern "C" bool cr_story_guest_alternate(const gc_ctx* c) {
     return armed && source==c && c==gcrt::current_context() &&
            thread_id==gcrt::read32(frame_skip::guest_thread) && last_tick==gcrt::read32(frame_skip::game_tick);
+}
+
+extern "C" bool cr_battle_guest_alternate(const gc_ctx* c) {
+    return last_scene == frame_skip::Scene::combat && cr_story_guest_alternate(c);
 }

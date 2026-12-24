@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gcrt/runtime.hpp"
+#include "field_budget.hpp"
 #include "room_geometry.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -36,10 +37,17 @@ inline Scene alternating_scene() {
         return setting && std::strcmp(setting, "1") == 0;
     }();
     if (!enabled) return Scene::none;
-    if (battle_skip && gcrt::read32(0x80321d88) == 4 && gcrt::read32(0x80321d98) == 2) {
-        // The full timer is held during split-screen deployment after LAUNCH.
-        const auto timer = gcrt::read32(0x80321db4);
-        if (timer > 0 && timer <= 7200) return Scene::combat;
+    // This policy runs on the guest thread, including while servicing a VI wait.
+    static BattleClock battle;
+    if (battle_skip) {
+        const auto scene = gcrt::read32(0x80321d88);
+        const auto phase = gcrt::read32(0x80321d98);
+        const bool deploying_or_live = scene == 4 && phase == 2;
+        const bool clock_running = battle.observe(deploying_or_live ? gcrt::read32(0x80321db4) : 0);
+        // The guest sets its match-start bit when the robots finish deploying.
+        // Untimed Story rules leave the clock frozen even with the robots active.
+        if (clock_running || (deploying_or_live && untimed_battle_active(scene, phase, gcrt::read32(0x80321d40))))
+            return Scene::combat;
     }
     if (station_skip && station() && room_geometry::matches(gcrt::phys(0), gcrt::kRamSize))
         return Scene::station;

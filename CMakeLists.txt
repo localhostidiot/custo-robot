@@ -29,7 +29,8 @@ add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-include${CMAKE_CURRENT_SO
 add_subdirectory("${PORT_DEPS}/gc-recomp" "${CMAKE_CURRENT_BINARY_DIR}/gc-recomp" EXCLUDE_FROM_ALL)
 target_include_directories(gcrt_frontend SYSTEM PRIVATE "${STARLET_GLES_INCLUDE_DIR}")
 
-add_executable(custom-robo-starlet src/main.cpp)
+add_executable(custom-robo-starlet src/main.cpp src/startup_menu.cpp src/fps_overlay.cpp)
+target_include_directories(custom-robo-starlet SYSTEM PRIVATE "${SDL2_INCLUDE_DIR}" "${STARLET_GLES_INCLUDE_DIR}")
 target_compile_features(custom-robo-starlet PRIVATE cxx_std_17)
 set_target_properties(custom-robo-starlet PROPERTIES ENABLE_EXPORTS ON)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

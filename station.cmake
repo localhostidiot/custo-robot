@@ -14,7 +14,8 @@ function(custom_robo_add_station target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/frame_marker.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/world_skip.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/matrix_hook.cpp"
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/matrix_upload.cpp")
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/matrix_upload.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/upstream_wrappers.cpp")
     target_link_libraries(${target} PRIVATE gcrt_frontend gcbe_modules)
     target_link_options(${target} PRIVATE
         "LINKER:--wrap=gcbe_functions"
@@ -22,5 +23,9 @@ function(custom_robo_add_station target)
         "LINKER:--export-dynamic-symbol=cr_vi_credit_end"
         "LINKER:--export-dynamic-symbol=cr_matrix_try"
         "LINKER:--export-dynamic-symbol=cr_pos_upload_try"
-        "LINKER:--export-dynamic-symbol=cr_nrm_upload_try")
+        "LINKER:--export-dynamic-symbol=cr_nrm_upload_try"
+        "LINKER:--export-dynamic-symbol=wrap_CrViCredit"
+        "LINKER:--export-dynamic-symbol=wrap_CrMatrix"
+        "LINKER:--export-dynamic-symbol=wrap_CrPosUpload"
+        "LINKER:--export-dynamic-symbol=wrap_CrNrmUpload")
 endfunction()

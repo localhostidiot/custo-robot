@@ -1,0 +1,30 @@
+# GKD Pixel 2 performance checkpoint — 2026-12-24
+
+## Real four-robot route
+
+Four isolated hardware runs used the same scripted Versus 2-on-2 arena route, a scratch early save, the native AX high-level audio path, and four independently observed HP counters. The battle timer started at 10800 fields, and the active timed observation covered approximately 30.42 wall-clock seconds. The hardware renderer was Mali-G31 Panfrost, OpenGL ES 3.1. For automated runs the display backend was offscreen at 1024x768; internal EFB size was selected independently. This is a hardware-rendered benchmark, not a claim of identical visible LCD timing. The route and scene were matched, but RNG and input timing were non-identical, so the runs were not matched by exact battle tick/state sequence.
+
+| Configuration | Whole-observation game clock | Mean unique presented FPS* | Mean newly drawn FPS* | Complete qualifying windows (>=98% and >=28 FPS) |
+| --- | ---: | ---: | ---: | ---: |
+| Prior installed runtime, warm native 640x480 | 48.27% | 10.04 | not recorded | 0/5 |
+| Updated upstream, cold native 640x480 | 69.16% | 21.12 | 21.16 | 0/5 |
+| Updated upstream, warm native 640x480 | 63.84% | 19.24 | 19.20 | 0/5 |
+| Updated upstream, half-EFB 320x240 + supported stock CPU/DMC profile | **97.01%** | **29.30** | **29.30** | **2/4** |
+
+*Mean of complete active combat windows, approximately five seconds each, excluding setup, loading, and final partial windows. The whole-observation speed is the decrease of the original match-clock timer divided by elapsed wall time and 59.94 fields/s; display FPS counts new framebuffer copy serials, not duplicate swaps.
+
+The four complete half-EFB windows measured 94.67% / 28.8 FPS, 98.67% / 29.6 FPS, 99.33% / 29.6 FPS, and 97.00% / 29.2 FPS. Last observed live speed sample was 100%; the actual route average remains slightly below the 98% target. Four robot HP bars and effects were visually checked; half-EFB makes the scene and HUD visibly softer.
+
+The original runtime benchmark above is native, not the prior adaptive/half-resolution setting. The best older half/adaptive experimental route had previously measured about 82.50% clock and 16.64 presented FPS under its own test conditions and is not an exact A/B. Native same-settings results are the appropriate comparison. No claim is made that frame timing is identical across every arena or story sequence.
+
+## Profile and installation validation
+
+The half-profile uses the firmware-advertised stock CPU 1512 MHz and stock DMC 1056 MHz maximum, not an overclock, with a 65 C thermal release watchdog. Original CPU governor and DMC maximum are restored on exit. No GPU clock, voltage, kernel, or firmware changes are required. All four route processes exited normally; original executable and save-file checksum checks passed. One pictured active half-EFB moment showed 29.5 FPS and 98% speed.
+
+The trial was installed into the existing single Ports entry. Its offscreen launcher/menu wait and controlled exit were tested, as were the existing disc companion and font setup; physical controller input in the menu was not exercised in the offscreen benchmark. The source build preserves the established button mapping and exit chord. Original launcher, executable, old caches and saves were retained, and the new translator cache is named GXCE01.pixel-uploads-v2.gcbe. No ROM, generated guest code, media, saves or binary releases are included here.
+
+## Scope of this source export
+
+The project compiles a host ARM64 runtime from the pinned public source repositories. The game is translated locally from the player's own disc. The exact tested runtime source and combined patches are published here, along with launcher sources; optional settings and diagnostics are not promises of universal 98%/28 FPS performance.
+
+The published source was independently reconstructed from fresh checkouts of the exact pinned dependency commits. All eleven locally patched upstream source files matched the tested checkout after normalizing line endings. The reconstructed source built and linked successfully as ARM64 (GCC 13) and both native game-free unit tests passed. No game data was required to build or test the host runtime.

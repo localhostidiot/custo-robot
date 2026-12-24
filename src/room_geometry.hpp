@@ -20,20 +20,28 @@ inline bool matches(const std::uint8_t* ram,std::size_t bytes) {
     // Three immutable static-scene display lists, using the HAL JObj/DObj/PObj
     // hierarchy which the original visible-camera routine itself traverses.
     const auto root=word(0x803bfe40);
-    const auto peer=object(object(root,16),8);
-    const auto first=object(root,24),second=object(peer,24),third=object(second,4);
-    const std::uint32_t polygons[]={object(first,12),object(second,12),object(third,12)};
-    constexpr std::uint32_t sizes[]={47872,116480,12576};
-    constexpr std::uint32_t signatures[]={0x9b742ac3,0x77e38044,0x68f58ad8};
-    for(unsigned i=0;i<3;++i){
-        const auto p=polygons[i],size=sizes[i],dl=object(p,16);
-        if(object(p,0)!=0x8024c328 || object(p,12)!=(0x80000000u|(size>>5)) || !valid(dl,size))return false;
+    const auto matches_draw=[&](std::uint32_t drawable,std::uint32_t size,std::uint32_t signature,
+                                std::uint32_t flags=0x80000000u){
+        const auto p=object(drawable,12),dl=object(p,16);
+        if(object(p,0)!=0x8024c328 || object(p,12)!=(flags|(size>>5)) || !valid(dl,size))return false;
         std::uint32_t hash=2166136261u;
         const unsigned offsets[]={0,size/2,size-64};
         for(auto offset:offsets) for(unsigned j=0;j<64;++j)
             hash=(hash^ram[dl-base+offset+j])*16777619u;
-        if(hash!=signatures[i])return false;
-    }
-    return true;
+        return hash==signature;
+    };
+    const auto child=object(root,16);
+    const auto peer=object(child,8);
+    const auto first=object(root,24);
+    const auto second=object(peer,24);
+    if(matches_draw(first,47872,0x9b742ac3) &&
+       matches_draw(second,116480,0x77e38044) &&
+       matches_draw(object(second,4),12576,0x68f58ad8))return true;
+
+    // The tournament room with Paulie has its geometry on the first child.
+    const auto child_draw=object(child,24);
+    return matches_draw(first,19968,0xba718f9f) &&
+           matches_draw(child_draw,1248,0x18f61094,0) &&
+           matches_draw(object(child_draw,4),800,0x99982414,0);
 }
 }

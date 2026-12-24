@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "field_budget.hpp"
 #include "frame_policy.hpp"
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,10 +15,6 @@ std::uint64_t epoch = 0;
 bool awaiting_original = false;
 std::uint64_t eligible = 0, granted = 0, waited = 0, completed = 0, pending = 0, changed = 0;
 
-std::uint64_t monotonic() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 bool setting(const char* name) {
     const char* value = std::getenv(name);
     return value && std::strcmp(value,"1") == 0;
@@ -76,7 +71,7 @@ extern "C" __attribute__((visibility("default"))) int cr_vi_credit_begin(gc_ctx*
     if (!alternating) deadline = {};
     if (enabled && alternating) {
         const auto tick = gcrt::read32(frame_skip::game_tick);
-        const auto target = deadline.for_update(tick, monotonic());
+        const auto target = deadline.for_update(tick, frame_skip::monotonic_ns());
         const auto before = epoch;
         for (;;) {
             gc_mtmsr(c, msr & ~gcrt::MSR_EE);
@@ -88,7 +83,7 @@ extern "C" __attribute__((visibility("default"))) int cr_vi_credit_begin(gc_ctx*
                 reset();
                 return original(false);
             }
-            const auto now = monotonic();
+            const auto now = frame_skip::monotonic_ns();
             if (now >= target) break;
             gcrt::wait_for_event(target - now);
         }
@@ -97,7 +92,7 @@ extern "C" __attribute__((visibility("default"))) int cr_vi_credit_begin(gc_ctx*
         return 1;
     }
     const auto field = gcrt::read32(retrace_count);
-    if (!enabled || !ledger.available(field, monotonic())) return original(true);
+    if (!enabled || !ledger.available(field, frame_skip::monotonic_ns())) return original(true);
     if (irq_pending(c)) { ++pending; return original(true); }
 
     // VIWaitForRetrace disables interrupts and restores EE before returning.
@@ -113,7 +108,7 @@ extern "C" __attribute__((visibility("default"))) int cr_vi_credit_begin(gc_ctx*
         reset();
         return original(false);
     }
-    const auto now = monotonic();
+    const auto now = frame_skip::monotonic_ns();
     if (!ledger.available(field, now)) return original(true);
     ledger.finish(field, now);
     ++granted;
@@ -130,5 +125,5 @@ extern "C" __attribute__((visibility("default"))) void cr_vi_credit_end(gc_ctx* 
     awaiting_original = false;
     ++epoch;
     ++completed;
-    ledger.finish(gcrt::read32(retrace_count),monotonic());
+    ledger.finish(gcrt::read32(retrace_count),frame_skip::monotonic_ns());
 }

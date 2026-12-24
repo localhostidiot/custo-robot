@@ -8,13 +8,13 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = (
-    ("gc-recomp", "https://github.com/Producdevity/gc-recomp.git", "f0478559373feaa08deac2a4a5f117d978b6cf21"),
-    ("starlet", "https://github.com/Producdevity/starlet.git", "6061a292ed447f3600f484cc077e8d9f5d88e0ee"),
+    ("gc-recomp", "https://github.com/Producdevity/gc-recomp.git", "bfaa0a5f0ccdb1a47e81d4fc0efe3118f9ef0df8"),
+    ("starlet", "https://github.com/Producdevity/starlet.git", "07e4e28f070c8594f8e8daa8a10a383ba9a8b889"),
     ("starlet/third_party/zstd", "https://github.com/facebook/zstd.git", "794ea1b0afca0f020f4e57b6732332231fb23c70"),
 )
 PATCHES = {
-    "gc-recomp": ("gc-recomp-core.patch", "gc-recomp-station.patch", "gc-recomp-present.patch"),
-    "starlet": ("starlet-core.patch", "starlet-station.patch"),
+    "gc-recomp": ("gc-recomp-upstream-20261224.patch",),
+    "starlet": ("starlet-upstream-20261224.patch",),
 }
 
 

@@ -44,3 +44,17 @@ cache/
 captures/
 firmware/
 sys/
+
+cache-upstream-v2/
+last-run*.log
+*.mp3
+*.ogg
+*.flac
+*.profraw
+*.profdata
+*.jpg
+*.jpeg
+*.webp
+*.pyc
+
+/build-*.log

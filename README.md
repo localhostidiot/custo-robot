@@ -1,92 +1,79 @@
 # Custo Robot for Pixel II
 
-An experimental single-player Linux port of the US GameCube release of Custom Robo (`GXCE01`), tested on the GKD Pixel II with ZyperOS. The port translates the executable from your own disc image on first launch and uses Starlet for graphics, audio, and input. [gc-recomp](https://github.com/Producdevity/gc-recomp) · [Starlet](https://github.com/Producdevity/starlet)
+An experimental, unofficial Linux ARM64 recompilation port of the US GameCube release of Custom Robo (GXCE01), tested on the GKD Pixel II with ZyperOS. The port translates the executable from a local, user-supplied disc on first launch and uses Gekko Recomp and Starlet for graphics, audio and input.
 
-**Bring your own US GameCube ISO.** This GitHub project distributes source, patches, build tools, and tests. Build the ARM64 host executable before copying the port to your card. The Starlet frontend reads the game's executable from your disc on first launch and writes the translation to a separate local `.gcbe` cache.
+**Bring your own US GameCube disc image.** This repository is source only. It distributes no copyrighted game assets, game binaries, generated game code, discs, saves, or screenshots. Build the ARM64 host executable yourself. The new local translation uses a distinct v2 cache and does not overwrite the old version.
 
-## Distribution
+## December 24 upstream update
 
-The earlier static port compiles generated game code from `gen/` into its desktop and handheld binaries. Keep those binaries and any packages that include them local. Publish this Starlet project as source only, with [LICENSE](LICENSE) and [NOTICES.md](NOTICES.md). Keep disc images, extracted files, generated code, translation caches, saves, and game screenshots out of this repository and its release attachments.
+The updated runtime uses the latest tested Gekko Recomp and Starlet snapshots recorded in [dependencies.json](dependencies.json), plus this port's two combined compatibility patches. Notable upstream work includes single-precision register and memory improvements in the AArch64 translator, reduced call/interrupt overhead, retrace and queue handling, indexed vertex decoding and cheaper draw submission, shader caching, and EFB copy changes. The game keeps the established controls, font loading, AX audio handling and VI/scene pacing hooks. This update does not replace the original game's logic.
 
-## What’s been tested
+Real four-bot hardware benchmark results from a matched route:
 
-- **Pixel II.** Boot, screen orientation, audio, and the exit shortcut were tested on the handheld.
-- **Police station.** The 640×480 replay measured **59.4 game updates per second** and **29.7 FPS**. The port skips alternate drawings in that room.
-- **Versus → P1 vs CPU.** In the tested arena with the panel and audio active, the combat timer advanced at **58.8 updates per second**, up from **41.7** on the previous build. The follow-up build also skips alternate drawings during cube deployment. It passed the split-screen deployment in **8.2 seconds** and sustained **58.3 combat updates per second** at **29.7 FPS**.
+| Runtime/profile | Game-clock speed | Unique presented FPS |
+| --- | ---: | ---: |
+| Previous installed runtime, warmed native | 48.27% | 10.04 |
+| Upstream update, warmed native | 63.84% | 19.24 |
+| Upstream update, half-EFB + supported stock clocks | **97.01%** | **29.30** |
+
+All four measured routes exited normally. The best profile met both 98% game-clock and 28 FPS in 2/4 complete combat windows; it did not sustain the target throughout. Read the measurement conditions and caveats in [PERFORMANCE.md](PERFORMANCE.md). Native input/device smoke is still recommended before treating this as a finished release. The half setting softens the image including the HUD, unlike the earlier mixed-resolution renderer.
 
 ## Build
 
-On 64-bit ARM Linux, install a C and C++ compiler with C++17 support, Git, Python 3, CMake 3.21 or later, Ninja, SDL2 development headers, and OpenGL ES development headers. On Ubuntu the package names are `build-essential git python3 cmake ninja-build libsdl2-dev libgles-dev`.
+Requires Git, Python 3, CMake, Ninja, C/C++ compiler, SDL2 and GLES development packages for the target. Use Linux ARM64 directly or a Linux cross-compilation workstation with the matching ARM64 SDL2/GLES development sysroot.
 
-```sh
-python3 tools/prepare.py
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target custom-robo-starlet
-```
+    python3 tools/prepare.py
+    cmake -S . -B build-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/arm64-linux-gnu.cmake
+    cmake --build build-arm64 --target custom-robo-starlet -j4
 
-`prepare.py` fetches the pinned open-source dependencies and applies the port patches in `.deps/`. The build needs no game disc. Use `python3 tools/prepare.py --deps DIRECTORY` and `-DPORT_DEPS=DIRECTORY` to put those checkouts elsewhere.
+For native ARM64, omit the toolchain option. The prepare tool fetches the pinned open-source dependencies and applies only the two combined 20261224 source patches. Previous patch history is accessible in earlier commits, but it is not applied to this build. No game files are fetched or needed to build the host runtime.
 
-If you built the initial release, use a fresh dependency directory and a fresh build directory for this update. Pass the same dependency path to `--deps` and `-DPORT_DEPS`.
+## Stage a fresh direct-ISO port
 
-### Cross-build from x86-64 Linux
+Use a new staging directory first. Copy the executable, the generic Ports launcher, and replacement fonts:
 
-Install an `aarch64-linux-gnu` C/C++ toolchain and ARM64 `libsdl2-dev` and `libgles-dev` development packages. Use an ARM64 SDK with a glibc version supported by the handheld. The tested cross-build used Ubuntu 24.04 packages.
+    mkdir -p stage/Ports/custom-robo-starlet/bin
+    install -m 755 build-arm64/custom-robo-starlet stage/Ports/custom-robo-starlet/bin/
+    install -m 755 'ports/Custom Robo.sh' 'stage/Ports/Custom Robo.sh'
+    python3 tools/fetch_fonts.py stage/Ports/custom-robo-starlet/sys
 
-```sh
-python3 tools/prepare.py
-cmake -S . -B build-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_TOOLCHAIN_FILE=cmake/arm64-linux-gnu.cmake
-cmake --build build-arm64 --target custom-robo-starlet
-```
+The font helper downloads the two openly licensed replacement IPL fonts and their notice from the pinned Dolphin source revision. It does not fetch a Nintendo IPL. You can also obtain them from your own Dolphin installation. See [NOTICES.md](NOTICES.md).
 
-The toolchain defaults to ARM64 libraries in `/usr/lib/aarch64-linux-gnu`. For an extracted ARM64 development prefix, pass `-DPORT_ARM64_PREFIX=/path/to/sdk/usr`. Use `build-arm64/custom-robo-starlet` for the staging steps below.
+Copy the staged port onto the handheld's Ports folder. Place your own US ISO at Ports/custom-robo-starlet/game.iso. If you already have a Custom Robo Ports entry, do not overwrite it or change its data directory without first preserving that version. The generic direct-ISO launcher uses a separate cache-upstream-v2 directory and does not consume any old compiled cache. Where SD space is tight, the runtime can use an isolated RAM cache for that boot, while keeping settings on the card. First launch translates the executable locally and shaders may need warming.
 
-## Stage the port
+The launcher opens the settings menu and seeds half-EFB 320x240, shadows on, frame skip and fast transforms on. Native 640x480 remains selectable. FPS and speed overlay toggles remain optional. Supported stock CPU and memory-frequency settings are applied only if the firmware exposes the exact advertised values; the prior settings are restored on exit or at the thermal threshold. Never disable system thermal protection or overclock the handheld to run this port.
 
-Stage in a new directory so you can review the files before copying them to your card.
+The actual tested existing ZyperOS extracted-disc-tree upgrade launcher, which uses the existing local companion and original preparation command, is preserved under [ports/zyperos-existing-tree](ports/zyperos-existing-tree/README.md). Its exact version-specific paths and installation checks are for the known previous private installation, not a public ROM/package download or a generic installer.
 
-```sh
-mkdir -p stage/Ports/custom-robo-starlet/bin
-install -m 755 build/custom-robo-starlet stage/Ports/custom-robo-starlet/bin/
-install -m 755 'ports/Custom Robo.sh' 'stage/Ports/Custom Robo.sh'
-python3 tools/fetch_fonts.py stage/Ports/custom-robo-starlet/sys
-```
+## Controls and settings
 
-The font helper obtains two open replacement IPL fonts and their notice from a pinned Dolphin revision and verifies their checksums. You can also use those files from your own Dolphin `Sys/GC` directory. A Nintendo IPL image is unnecessary. [Font license and provenance](https://github.com/dolphin-emu/dolphin/blob/44f6a703cbf2c49cbb31264126afc28a0debd827/Data/Sys/GC/font-licenses.txt)
+- D-pad moves and navigates menus on the Pixel II.
+- A, B, X, and Y use their printed labels; the top shoulder buttons send GameCube L/R and R2 sends Z.
+- START sends GameCube Start. START + SELECT together exits the port. FUNCTION remains available for ZyperOS.
+- On the startup screen choose Play to save options and launch; select a resolution of native 640x480 or half-EFB 320x240. The latter trades image sharpness for performance. The old mixed-world and Auto resolution steps are not in this build.
+- Show FPS counts new presented images once, and Show Speed measures actual guest update rate.
+- Frame skip caps new draws at approximately 30 FPS while maintaining original game timing where performance permits. The underlying guest still receives its original video fields. Non-passing sections remain possible.
 
-Copy the staged contents of `Ports/` into your handheld’s Ports folder. Place your own US ISO at `Ports/custom-robo-starlet/game.iso`. If your card already has a `Custom Robo.sh`, keep it by giving this launcher a distinct filename on the card. Launch the entry from **Ports**. First launch can take longer while the port builds its local cache. Saves, cache, and `last-run.log` live inside `custom-robo-starlet` next to your disc image.
+## Tests
 
-The launcher uses the handheld’s ALSA device. Set `SDL_AUDIODRIVER` before launching to select a different SDL audio device on another Linux system. `CUSTOM_ROBO_ISO` and `PILOT_IPL_FONT_DIR` can point to other local paths. The port presents at most one new frame every two video fields, for a 30 FPS cap. Set `GCRT_STATION_FRAME_SKIP=0` or `GCRT_BATTLE_FRAME_SKIP=0` to compare the extra rendering work and game speed with skipping disabled in that scene.
+Native game-free pacing and retrace tests use synthetic clocks:
 
-## Controls
+    mkdir -p build-test
+    c++ -std=c++17 -Isrc tests/retrace.cpp -o build-test/test-retrace
+    c++ -std=c++17 -Isrc tests/pacing.cpp -o build-test/test-pacing
+    build-test/test-retrace
+    build-test/test-pacing
+    python3 tools/audit_source.py
 
-- **D-pad** moves and navigates menus on the Pixel II.
-- **A**, **B**, **X**, and **Y** use their printed labels. The top shoulder buttons send GameCube **L** and **R**. **R2** sends **Z**.
-- **START** sends GameCube Start. Press **START + SELECT** together to exit the port.
-- **FUNCTION** remains available for ZyperOS.
+The two game-free tests passed in the December 24 build. The four-bot hardware test used a scratch copy of the early card and a matching timer/scene, not the player's saves. When comparing benchmarks, record both original match-clock speed and unique rendered FPS, and keep all game-derived captures/caches local.
 
-## Checks
+## Credits and license
 
-Run the timing tests with a native C++17 compiler. They use synthetic clocks and need no disc.
+- [Producdevity / Gekko Recomp](https://github.com/Producdevity/gekko-recomp), [Starlet](https://github.com/Producdevity/starlet), and their contributors for building the core recompiler/device/runtime and graphics/audio/input layer.
+- [Producdevity / SBC handheld development skill](https://github.com/Producdevity/sbc-handheld-development-skill) for handheld profiling and packaging guidance.
+- [ZyperOS](https://github.com/tarikbc/ZyperOS), [PortMaster](https://github.com/PortsMaster/PortMaster-New), SDL2, Mesa/Panfrost and Khronos OpenGL ES for the target operating environment.
+- [Dolphin](https://github.com/dolphin-emu/dolphin) contributors and Google for the separately fetched replacement fonts; Zstandard contributors for compressed disc reading.
+- NOISE and StudioFAKE developed the original GameCube game, published by Nintendo. The game, its assets, trademarks, and translated copies of its executable are not licensed by this independent source project.
+- Pixel II testers for hardware/control/audio/gameplay reports.
 
-```sh
-mkdir -p build-test
-c++ -std=c++17 -Isrc tests/retrace.cpp -o build-test/test-retrace
-c++ -std=c++17 -Isrc tests/pacing.cpp -o build-test/test-pacing
-build-test/test-retrace
-build-test/test-pacing
-python3 tools/audit_source.py
-```
-
-For a game replay, use your own disc and a copy of your own save. Compare the game update rate and actual presentation rate at the same point in the police station. Enable `GCRT_LOGIC_TRACE=1` for game-update samples. Keep replay output local.
-
-## Credits
-
-- **Producdevity and contributors** built gc-recomp, the GameCube recompiler and runtime, and Starlet, the graphics, audio, input, disc, and memory card layer. Special thanks to Producdevity for recommending this approach and sharing advice on profiling low-powered handhelds and separating game updates from rendering. [gc-recomp](https://github.com/Producdevity/gc-recomp) · [Starlet](https://github.com/Producdevity/starlet) · [SBC handheld development guide](https://github.com/Producdevity/sbc-handheld-development-skill)
-- **NOISE and StudioFAKE** developed the original GameCube game, published by **Nintendo**. [GameCube release credits](https://www.mobygames.com/game/18683/custom-robo/releases/) · [Nintendo’s game page](https://www.nintendo.co.jp/ngc/gxcj/index.html)
-- **Dolphin contributors and Google** provided the Droid Sans–based replacement IPL fonts used by the local setup helper. [Font notice and license](licenses/Dolphin-fonts.txt)
-- **Pixel II testers** reported gameplay issues and checked the controls, display, and audio on the handheld.
-
-## License
-
-Distributed under GPL-3.0-only. See [LICENSE](LICENSE) and [NOTICES.md](NOTICES.md) for upstream revisions, attribution, and dependency notices.
+Port source and patches are licensed under GPL-3.0-only. See [LICENSE](LICENSE) and [NOTICES.md](NOTICES.md) for dependency and attribution details.

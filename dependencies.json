@@ -1,0 +1,14 @@
+{
+  "gekko_recomp": {
+    "repository": "https://github.com/Producdevity/gekko-recomp",
+    "revision": "bfaa0a5f0ccdb1a47e81d4fc0efe3118f9ef0df8"
+  },
+  "starlet": {
+    "repository": "https://github.com/Producdevity/starlet",
+    "revision": "07e4e28f070c8594f8e8daa8a10a383ba9a8b889"
+  },
+  "zstd": {
+    "repository": "https://github.com/facebook/zstd",
+    "revision": "794ea1b0afca0f020f4e57b6732332231fb23c70"
+  }
+}
