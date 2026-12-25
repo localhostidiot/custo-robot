@@ -28,3 +28,16 @@ The trial was installed into the existing single Ports entry. Its offscreen laun
 The project compiles a host ARM64 runtime from the pinned public source repositories. The game is translated locally from the player's own disc. The exact tested runtime source and combined patches are published here, along with launcher sources; optional settings and diagnostics are not promises of universal 98%/28 FPS performance.
 
 The published source was independently reconstructed from fresh checkouts of the exact pinned dependency commits. All eleven locally patched upstream source files matched the tested checkout after normalizing line endings. The reconstructed source built and linked successfully as ARM64 (GCC 13) and both native game-free unit tests passed. No game data was required to build or test the host runtime.
+
+## December 25 Gekko comparison
+
+Four hardware offscreen runs used the same Versus 2-on-2 route and half-EFB 320×240 profile, identical supported stock CPU/DMC settings, and warmed scratch shader caches. The installed runtime was kept separate; all tests exited normally and installed and personal save checksums remained unchanged. RNG and character states differed, so results are approximate route comparisons rather than tick-exact replays.
+
+| Runtime | Whole active observation game clock | Mean of six presented-FPS windows | Lowest sampled FPS |
+| --- | ---: | ---: | ---: |
+| Installed runtime (30.427 seconds) | 97.83% | 29.03 | 27.2 |
+| Upstream full candidate as received (30.417 seconds; rejected lifetime regression) | 96.93% | 27.97 | 22.0 |
+| Full candidate with corrected draw-done regression (30.423 seconds) | 95.27% | 27.60 | 23.2 |
+| FIFO-only candidate (30.419 seconds) | 97.53% | 28.97 | 27.2 |
+
+Timing uses completed battle updates over elapsed wall time at the original 60 Hz rate, not the display FPS. Presented FPS windows are approximate five-second samples of new frames while the four robots were active. Temporary shader-loading stalls and differing combat behavior contribute to variation. The newer candidate did not deliver a reproducible performance improvement and was not installed. Source dependencies remain pinned to the retained build.

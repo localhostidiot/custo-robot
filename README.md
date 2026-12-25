@@ -4,6 +4,20 @@ An experimental, unofficial Linux ARM64 recompilation port of the US GameCube re
 
 **Bring your own US GameCube disc image.** This repository is source only. It distributes no copyrighted game assets, game binaries, generated game code, discs, saves, or screenshots. Build the ARM64 host executable yourself. The new local translation uses a distinct v2 cache and does not overwrite the old version.
 
+## December 25 hardware follow-up
+
+The installed half-EFB build remains the recommended tested profile on the GKD Pixel II. A fresh approximately 30.4-second four-robot Versus 2-on-2 run measured **97.83% actual game-clock speed and 29.03 mean unique presented FPS** (six five-second windows, lowest 27.2 FPS). This is a measured average, not a guaranteed 98%/28 FPS minimum.
+
+We trialled the newer [Gekko FIFO and draw-done changes](https://github.com/Producdevity/gekko-recomp/commit/6e81142569a530707de38079bfac38932438d4fc) on the same hardware and half-EFB profile:
+
+| Runtime | Game-clock speed | Mean unique presented FPS | Lowest sampled FPS |
+| --- | ---: | ---: | ---: |
+| Retained installed runtime | **97.83%** | **29.03** | 27.2 |
+| FIFO-only candidate | 97.53% | 28.97 | 27.2 |
+| Full candidate with draw-done regression correction | 95.27% | 27.60 | 23.2 |
+
+All runs used an isolated scratch save, the same four-bot route, 320×240 EFB, and supported stock CPU/DMC performance settings. AI/encounter state differed slightly, so the numbers do not establish a reliable speed gain. The new candidates were not deployed; the prior build and its published dependency pins are retained. See [PERFORMANCE.md](PERFORMANCE.md) for conditions and earlier benchmarks.
+
 ## December 24 upstream update
 
 The updated runtime uses the latest tested Gekko Recomp and Starlet snapshots recorded in [dependencies.json](dependencies.json), plus this port's two combined compatibility patches. Notable upstream work includes single-precision register and memory improvements in the AArch64 translator, reduced call/interrupt overhead, retrace and queue handling, indexed vertex decoding and cheaper draw submission, shader caching, and EFB copy changes. The game keeps the established controls, font loading, AX audio handling and VI/scene pacing hooks. This update does not replace the original game's logic.
