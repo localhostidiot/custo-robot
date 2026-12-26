@@ -1,10 +1,12 @@
 # Custo Robot for Pixel II
 
-An experimental, unofficial Linux ARM64 recompilation port of the US GameCube release of Custom Robo (GXCE01), tested on the GKD Pixel II with ZyperOS. The port translates the executable from a local, user-supplied disc on first launch and uses Gekko Recomp and Starlet for graphics, audio and input.
+An experimental, unofficial Linux ARM64 recompilation port of the US GameCube release of Custom Robo (GXCE01), tested on the GKD Pixel II with ZyperOS, and also on the Anbernic RG28XX running [muOS](https://muos.dev/). The port translates the executable from a local, user-supplied disc on first launch and uses Gekko Recomp and Starlet for graphics, audio and input.
 
 **Bring your own US GameCube disc image.** This repository is source only. It distributes no copyrighted game assets, game binaries, generated game code, discs, saves, or screenshots. Build the ARM64 host executable yourself. The new local translation uses a distinct v2 cache and does not overwrite the old version.
 
 ## December 25 hardware follow-up
+
+The RG28XX/muOS port was also tested; the detailed four-robot measurements below were collected on the GKD Pixel II, not the RG28XX. The RG28XX test is not a claim of identical performance or complete-game compatibility.
 
 The installed half-EFB build remains the recommended tested profile on the GKD Pixel II. A fresh approximately 30.4-second four-robot Versus 2-on-2 run measured **97.83% actual game-clock speed and 29.03 mean unique presented FPS** (six five-second windows, lowest 27.2 FPS). This is a measured average, not a guaranteed 98%/28 FPS minimum.
 
