@@ -1,5 +1,3 @@
-* text=auto
-*.sh text eol=lf
-*.py text eol=lf
-*.patch text eol=lf
-*.cmake text eol=lf
+# Keep every text file LF in the repository and on checkout, so patches apply
+# with plain `git apply` and recorded hashes verify on any platform.
+* text=auto eol=lf

@@ -4,6 +4,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,10 +40,22 @@ def checkout(path, url, commit):
 
 
 def apply_patch(path, patch):
-    if git(path, "apply", "--reverse", "--check", patch, quiet=True, check=False).returncode == 0:
-        return
-    git(path, "apply", "--check", patch)
-    git(path, "apply", patch)
+    data = patch.read_bytes()
+    temp = None
+    if b"\r" in data:
+        # A Windows checkout can carry CRLF line endings; git apply needs LF.
+        with tempfile.NamedTemporaryFile("wb", suffix=".patch", delete=False) as tmp:
+            tmp.write(data.replace(b"\r\n", b"\n"))
+            temp = Path(tmp.name)
+    source = temp or patch
+    try:
+        if git(path, "apply", "--reverse", "--check", source, quiet=True, check=False).returncode == 0:
+            return
+        git(path, "apply", "--check", source)
+        git(path, "apply", source)
+    finally:
+        if temp is not None:
+            temp.unlink()
 
 
 def main():
