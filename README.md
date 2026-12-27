@@ -4,6 +4,16 @@ An experimental, unofficial Linux ARM64 recompilation port of the US GameCube re
 
 **Bring your own US GameCube disc image.** This repository is source only. It distributes no copyrighted game assets, game binaries, generated game code, discs, saves, or screenshots. Build the ARM64 host executable yourself. The new local translation uses a distinct v2 cache and does not overwrite the old version.
 
+## Quick start (own disc image)
+
+On an ARM64 Linux development computer, install Git, Python 3, CMake, Ninja, a C/C++ compiler, SDL2 and GLES development packages (Debian/Ubuntu example: `sudo apt install git python3 cmake ninja-build build-essential libsdl2-dev libgles2-mesa-dev`). In a fresh clone of the repository run:
+
+    python3 tools/setup_port.py --disc ~/games/custom-robo.iso --output ~/robo-port --device gkd-pixel2
+
+On an x86-64 Linux/WSL2 computer, install an AArch64 cross compiler and a matching target SDL2/GLES development sysroot, then append `--arm64-prefix /path/to/target/development/prefix` (or `--toolchain /path/to/toolchain.cmake`). The shipped toolchain expects `include/SDL2`, `include/GLES3` and `lib/aarch64-linux-gnu` in that prefix. Already built the matching host runtime? Add `--runtime /path/to/custom-robo-starlet`. The script fetches only pinned open-source dependencies and the three checksum-verified open replacement font/notice files; use `--fonts /path/to/local/sys` if you already have those files. `--check` validates your inputs without building or copying.
+
+Copy the **contents** of `~/robo-port/Ports` into the handheld's configured Ports launch-script directory (ZyperOS `Roms/Ports`), keeping the .sh launcher beside the data folder. Open **Custom Robo**, choose your options and Play. The user's own full-size US GXCE01 revision 0 raw ISO is checked before building. First launch generates a new local translation cache. For muOS choose `--device rg28xx` (the existing generic release launcher remains unchanged). Existing destinations are refused; back up installed ports and saves before manual replacement. Do not publish the private staging directory or game data.
+
 ## December 25 hardware follow-up
 
 The RG28XX/muOS port was also tested; the detailed four-robot measurements below were collected on the GKD Pixel II, not the RG28XX. The RG28XX test is not a claim of identical performance or complete-game compatibility.
