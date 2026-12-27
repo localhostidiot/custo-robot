@@ -2,6 +2,8 @@
 
 An experimental, unofficial Linux ARM64 recompilation port of the US GameCube release of Custom Robo (GXCE01), tested on the GKD Pixel II with ZyperOS, and also on the Anbernic RG28XX running [muOS](https://muos.dev/). The port translates the executable from a local, user-supplied disc on first launch and uses Gekko Recomp and Starlet for graphics, audio and input.
 
+**Upstream credits:** [Producdevity / Gekko Recomp](https://github.com/Producdevity/gekko-recomp) and [Starlet](https://github.com/Producdevity/starlet) provide the core recompiler and runtime. Development and handheld testing guidance comes from [SBC Handheld Development Skill](https://github.com/Producdevity/sbc-handheld-development-skill).
+
 **Bring your own US GameCube disc image.** This repository is source only. It distributes no copyrighted game assets, game binaries, generated game code, discs, saves, or screenshots. Build the ARM64 host executable yourself. The new local translation uses a distinct v2 cache and does not overwrite the old version.
 
 ## Quick start (own disc image)
