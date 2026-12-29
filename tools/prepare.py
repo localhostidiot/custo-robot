@@ -14,8 +14,8 @@ PINS = (
     ("starlet/third_party/zstd", "https://github.com/facebook/zstd.git", "794ea1b0afca0f020f4e57b6732332231fb23c70"),
 )
 PATCHES = {
-    "gc-recomp": ("gc-recomp-upstream-20261224.patch",),
-    "starlet": ("starlet-upstream-20261224.patch",),
+    "gc-recomp": ("gc-recomp-upstream-20261229.patch",),
+    "starlet": ("starlet-upstream-20261229.patch",),
 }
 
 

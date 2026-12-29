@@ -1,5 +1,5 @@
 diff --git a/frontend/include/gcrt/frontend.hpp b/frontend/include/gcrt/frontend.hpp
-index 3d98948..ad83afe 100644
+index 3d989483dbf0f15377ec4f031f8d43c5fe9fd42b..ad83afed85386a3f75096db9a8bdca29b3dabe49 100644
 --- a/frontend/include/gcrt/frontend.hpp
 +++ b/frontend/include/gcrt/frontend.hpp
 @@ -30,6 +30,10 @@ struct GameInfo {
@@ -14,7 +14,7 @@ index 3d98948..ad83afe 100644
  
  // Command line: DISC SAVES SHADER_CACHE [options]; the options are in run_frontend. Returns the exit status.
 diff --git a/frontend/src/frontend.cpp b/frontend/src/frontend.cpp
-index 284f8f4..bd830c6 100644
+index 284f8f478bfdb2dc795409507e2b98a7b254c9c3..903769d1fcbf5af4a279fe8692e7572726376bdf 100644
 --- a/frontend/src/frontend.cpp
 +++ b/frontend/src/frontend.cpp
 @@ -1,4 +1,5 @@
@@ -77,8 +77,9 @@ index 284f8f4..bd830c6 100644
          m.c_stick = m.main_stick;
          return m;
      }
-     std::unique_ptr<starlet::host::Controllers> controllers;
+-    std::unique_ptr<starlet::host::Controllers> controllers;
 -    // SDL's controller state changes only when events are pumped, once per field, so it is not sampled at every SI poll.
++    std::shared_ptr<starlet::host::Controllers> controllers;
 +    pixel_controls::ExitChord exit_chord;
 +    void event(const SDL_Event& e) {
 +        if (e.type == SDL_CONTROLLERDEVICEADDED) open_controllers();
@@ -92,7 +93,19 @@ index 284f8f4..bd830c6 100644
      PadState sampled;
      bool have_sample = false;
      void update() {
-@@ -473,7 +474,14 @@ struct Pads {
+@@ -461,7 +462,10 @@ struct Pads {
+     }
+     // After SDL_Init, on the thread that pumps SDL's events.
+     void open_controllers() {
+-        if (!controllers) controllers = std::make_unique<starlet::host::Controllers>(1, [](const char* line) { log("%s\n", line); });
++        if (!controllers) {
++            controllers = std::make_shared<starlet::host::Controllers>(1, [](const char* line) { log("%s\n", line); });
++            starlet::host::on_quit([controller = controllers] { controller->stop_rumble(); });
++        }
+         controllers->update();
+     }
+     PadState sample() {
+@@ -473,7 +477,14 @@ struct Pads {
          if (overlay::captured()) return p;
  #endif
          static const starlet::host::GameCubeMapping layout = mapping();
@@ -108,7 +121,7 @@ index 284f8f4..bd830c6 100644
          std::uint16_t b = pad.buttons;
          p.stick_x = static_cast<std::uint8_t>(128 + pad.stick_x);
          p.stick_y = static_cast<std::uint8_t>(128 + pad.stick_y);
-@@ -497,6 +505,16 @@ struct Pads {
+@@ -497,6 +508,16 @@ struct Pads {
      }
  };
  
@@ -125,7 +138,7 @@ index 284f8f4..bd830c6 100644
  void write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba, int width, int height) {
      FILE* f = std::fopen(path.c_str(), "wb");
      if (!f) return;
-@@ -540,9 +558,11 @@ std::string shipped_program_list() {
+@@ -540,9 +561,11 @@ std::string shipped_program_list() {
      return access(list.c_str(), R_OK) == 0 ? list : std::string();
  }
  
@@ -140,7 +153,7 @@ index 284f8f4..bd830c6 100644
      auto s = renderer.program_builder();
      while (s.running && !s.planned) {
          SDL_Delay(10);
-@@ -552,7 +572,7 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+@@ -552,7 +575,7 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
          const std::uint64_t start = now_ns();
          log("Preparing %zu shaders\n", s.to_build);
          for (; s.running && !s.lists_done; s = renderer.program_builder()) {
@@ -149,7 +162,7 @@ index 284f8f4..bd830c6 100644
              draw_progress(window, double(s.finished) / double(s.to_build));
              SDL_Delay(30);
          }
-@@ -561,8 +581,9 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+@@ -561,8 +584,9 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
      renderer.build_programs_in_background();
  }
  
@@ -161,7 +174,7 @@ index 284f8f4..bd830c6 100644
                          const std::string& cache, Program& program, std::string& error) {
      const std::uint64_t opened = now_ns();
      std::array<std::uint8_t, 0x440> header;
-@@ -584,7 +605,16 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+@@ -584,7 +608,16 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
      if (game.symbols) request.symbols = game.symbols;
      if (game.config) request.config = game.config;
      gcbe::source_sha1(dol, request, sha1);
@@ -179,7 +192,7 @@ index 284f8f4..bd830c6 100644
      const bool cached = gcbe_cache_valid(path.c_str(), sha1, game.symbols ? 0 : GCBE_FLAG_DISCOVERED);
      log("%s: translation cache %s in %.0f ms\n", game.title, cached ? "valid" : "stale", (now_ns() - opened) / 1e6);
      if (!cached) {
-@@ -612,7 +642,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+@@ -612,7 +645,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
              finished = true;
          });
          while (!finished) {
@@ -188,7 +201,7 @@ index 284f8f4..bd830c6 100644
              draw_progress(window, double(done) / double(std::max<std::size_t>(1, total)));
              SDL_Delay(16);
          }
-@@ -715,6 +745,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +748,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
  #endif
  
      Display display(game.title, windowed);
@@ -196,7 +209,7 @@ index 284f8f4..bd830c6 100644
      log("%s: GL renderer %s, %s\n", game.title, glGetString(GL_RENDERER), glGetString(GL_VERSION));
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
-@@ -724,7 +755,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -724,7 +758,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
  #ifdef GCRT_WITH_GCBE
      if (!program.functions) {
          std::string error;
@@ -205,7 +218,7 @@ index 284f8f4..bd830c6 100644
              log("%s: %s\n", game.title, error.c_str());
              return 1;
          }
-@@ -738,12 +769,19 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -738,12 +772,19 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      sg::GlesLimits limits;
      limits.efb.height = game.efb_height;
      if (game.queued_tasks) limits.queued_tasks = game.queued_tasks;
@@ -225,7 +238,7 @@ index 284f8f4..bd830c6 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
      static sg::GlesRenderer renderer(limits);
-@@ -751,6 +789,11 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -751,6 +792,11 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      static std::mutex capture_mutex;
      static std::string capture_path;
      renderer.set_swap([&display, &game] {
@@ -237,7 +250,7 @@ index 284f8f4..bd830c6 100644
  #ifdef PORT_HAS_OVERLAY
          overlay::init(game.title, game.overlay_ready);   // for GCRT_GL_INLINE, where no submission thread bound the context
          overlay::frame(display.window);
-@@ -775,7 +818,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -775,7 +821,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          }
          SDL_GL_SwapWindow(display.window);
      });
@@ -246,7 +259,17 @@ index 284f8f4..bd830c6 100644
      static StarletRenderer adapter(renderer, game.efb_height);
      if (const char* d = std::getenv("GCRT_EFB_DUMP")) adapter.efb_dump = d;
      StarletOptions gx;
-@@ -842,6 +885,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -830,6 +876,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     options.gx_thread = gx_thread;
+     options.audio = [](const std::int16_t* s, std::size_t frames, unsigned rate) { audio.push(s, frames, rate); };
+     options.pads = [&pads](int port) { return pads.read(port); };
++    options.pad_motor = [&pads](int port, bool running) {
++        if (port == 0 && pads.controllers) pads.controllers->rumble(0, running);
++    };
+ 
+     struct Stats {
+         std::uint64_t wall = now_ns(), cpu = thread_cpu_ns(), gx = 0, copies = 0, drawn = 0, fields = 0, process = process_cpu_ns();
+@@ -842,6 +891,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      };
      static Stats stats;
      static bool sampling = false;
@@ -255,7 +278,7 @@ index 284f8f4..bd830c6 100644
      options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx, profile_gl](std::uint32_t xfb,
                                                                                                             std::uint64_t field) {
          if (profile && !sampling && now_ns() - stats.start >= static_cast<std::uint64_t>(profile_from * 1e9)) {
-@@ -855,7 +900,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -855,7 +906,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              raised = true;
              raise_guest_priority();
          }
@@ -264,7 +287,7 @@ index 284f8f4..bd830c6 100644
          pads.update();
          if (game.retrace) game.retrace(field);
          gx_flush();
-@@ -868,19 +913,22 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -868,19 +919,22 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          }
          int dw = 0, dh = 0;
          SDL_GL_GetDrawableSize(display.window, &dw, &dh);
@@ -291,7 +314,7 @@ index 284f8f4..bd830c6 100644
              gx_cpu_ns += thread_cpu_ns() - t;
          });
          // Fields between new display copies, as the screen shows them.
-@@ -936,6 +984,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -936,6 +990,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
                  (r.direct.geometry_misses - stats.gles.direct.geometry_misses) / f,
                  (r.direct.geometry_validated_bytes - stats.gles.direct.geometry_validated_bytes) / 1024.0 / f,
                  (ram_tracking_faults() - stats.faults) / f);
@@ -301,7 +324,7 @@ index 284f8f4..bd830c6 100644
              if (const auto unready = r.direct.unready_draws - stats.gles.direct.unready_draws)
 diff --git a/frontend/src/pixel_controls.hpp b/frontend/src/pixel_controls.hpp
 new file mode 100644
-index 0000000..a32e583
+index 0000000000000000000000000000000000000000..a32e58332a6bab2c84446978eb63ab6551e32344
 --- /dev/null
 +++ b/frontend/src/pixel_controls.hpp
 @@ -0,0 +1,52 @@
@@ -358,7 +381,7 @@ index 0000000..a32e583
 +
 +} // namespace pixel_controls
 diff --git a/recompiler/a64_translate.cpp b/recompiler/a64_translate.cpp
-index 6b7f802..944a9c7 100644
+index 6b7f8028ba5707ea47e4a5e4b54b4c357325e9c5..944a9c73eb4a8d62f8970013b137e2dfa8bc64b3 100644
 --- a/recompiler/a64_translate.cpp
 +++ b/recompiler/a64_translate.cpp
 @@ -10,6 +10,8 @@
@@ -397,8 +420,47 @@ index 6b7f802..944a9c7 100644
      gcr::Program program;
      gcr::ProgramOptions po;
      po.exact = request.exact;
+diff --git a/runtime/include/gcrt/devices.hpp b/runtime/include/gcrt/devices.hpp
+index d5ea823e24903a0623985fc9808564bf6da66df4..7aff708a8f8ca3c1845ba9cc6247e9a982717380 100644
+--- a/runtime/include/gcrt/devices.hpp
++++ b/runtime/include/gcrt/devices.hpp
+@@ -21,7 +21,8 @@ struct PadState {
+     std::uint8_t trigger_l = 0, trigger_r = 0;
+ };
+ using PadSource = std::function<PadState(int port)>;
+-void si_init(PadSource);
++using PadMotor = std::function<void(int port, bool running)>;
++void si_init(PadSource, PadMotor = {});
+ 
+ // A Wii Remote without an extension.
+ namespace remote = starlet::ios::remote;
+diff --git a/runtime/include/gcrt/gcrt.hpp b/runtime/include/gcrt/gcrt.hpp
+index f4830f60e5f4855025c08627309deffc5dcbf671..95d169fb6ab8e8e55e235e09b487a1a90e8d859d 100644
+--- a/runtime/include/gcrt/gcrt.hpp
++++ b/runtime/include/gcrt/gcrt.hpp
+@@ -20,6 +20,7 @@ struct BootOptions {
+     // caller's caller); nonzero lets the retrace slip behind a late frame.
+     std::uint32_t retrace_wait = 0;
+     PadSource pads;
++    PadMotor pad_motor;
+     // Wii Remotes; empty: remote 1 from pad port 1, held as GCRT_REMOTE says (upright or sideways).
+     RemoteSource remotes;
+     AudioSink audio;
+diff --git a/runtime/src/boot.cpp b/runtime/src/boot.cpp
+index fa6ea3adc1d8bd97354be12b74c8d9449fbff8f2..72966eb9aa811f0ccdaeab3212483272f373c3a8 100644
+--- a/runtime/src/boot.cpp
++++ b/runtime/src/boot.cpp
+@@ -140,7 +140,7 @@ bool boot(const BootOptions& options, std::string& error) {
+     }
+ 
+     vi_init(options.retrace, options.retrace_wait);
+-    si_init(options.pads);
++    si_init(options.pads, options.pad_motor);
+     exi_init(options.saves, static_cast<char>(disc[3]));
+     dsp_init(options.audio);
+     gx_init(options.gx, options.gx_thread);
 diff --git a/runtime/src/exi.cpp b/runtime/src/exi.cpp
-index b82c59a..3b88207 100644
+index b82c59ade5af20af09e232fbf6790c90b56b6600..3b8820797ef1112976f83d8c78cf08f20db41434 100644
 --- a/runtime/src/exi.cpp
 +++ b/runtime/src/exi.cpp
 @@ -7,6 +7,8 @@
@@ -456,3 +518,57 @@ index b82c59a..3b88207 100644
              position += static_cast<std::uint32_t>(n);
          }
      }
+diff --git a/runtime/src/si.cpp b/runtime/src/si.cpp
+index 514b1627d884ae14e80f14f68d2dd1be227dd203..73e0633daa12c75ea76bc6689ed9101517344424 100644
+--- a/runtime/src/si.cpp
++++ b/runtime/src/si.cpp
+@@ -14,6 +14,7 @@ struct SerialInterface final : Device {
+     std::uint32_t poll = 0, comcsr = 0, status = 0, exilk = 0;
+     std::uint8_t buffer[128] = {};
+     PadSource source;
++    PadMotor motor;
+     EventId poller = 0;
+ 
+     const char* name() const override { return "SI"; }
+@@ -66,6 +67,11 @@ struct SerialInterface final : Device {
+         case 0x38:
+             // Error bits are cleared by writing ones.
+             status &= ~(v & 0x0F0F0F0Fu);
++            // WR commits the per-channel output command registers.
++            if (v & 0x80000000u) {
++                for (unsigned chan = 0; chan < 4; ++chan)
++                    if (motor) motor_command(chan, outbuf[chan]);
++            }
+             break;
+         case 0x3C: exilk = v; break;
+         default: break;
+@@ -80,6 +86,18 @@ struct SerialInterface final : Device {
+ 
+     PadState pad(unsigned chan) { return source ? source(static_cast<int>(chan)) : PadState{}; }
+ 
++    void motor_command(unsigned chan, std::uint32_t command) {
++        if (!motor) return;
++        // SI output register: 00, command byte 40, analog mode, motor command.
++        if (((command >> 16) & 0xff) != 0x40) return;
++        switch (command & 3u) {
++        case 1: motor(int(chan), true); break;
++        case 0:
++        case 2: motor(int(chan), false); break;
++        default: break; // reserved
++        }
++    }
++
+     void transfer() {
+         unsigned chan = (comcsr >> 1) & 3;
+         unsigned out = (comcsr >> 16) & 0x7F, in = (comcsr >> 8) & 0x7F;
+@@ -155,8 +173,9 @@ SerialInterface si;
+ 
+ } // namespace
+ 
+-void si_init(PadSource source) {
++void si_init(PadSource source, PadMotor motor) {
+     si.source = std::move(source);
++    si.motor = std::move(motor);
+     register_device(0x6400, 0x100, &si);
+     si.poll_pads();
+ }

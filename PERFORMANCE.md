@@ -41,3 +41,23 @@ Four hardware offscreen runs used the same Versus 2-on-2 route and half-EFB 320Ã
 | FIFO-only candidate (30.419 seconds) | 97.53% | 28.97 | 27.2 |
 
 Timing uses completed battle updates over elapsed wall time at the original 60 Hz rate, not the display FPS. Presented FPS windows are approximate five-second samples of new frames while the four robots were active. Temporary shader-loading stalls and differing combat behavior contribute to variation. The newer candidate did not deliver a reproducible performance improvement and was not installed. Source dependencies remain pinned to the retained build.
+
+
+## December 28 â€” verified timer-free motor handling
+
+The retained standalone port was updated with the guest SI motor command path and
+serialized SDL controller lifetime/motor access, including a nonblocking legacy quit
+callback. This is a correctness/input change, not a claim of added rendering speed.
+
+A recorded real 30.416-second four-robot Versus run on GKD Pixel II using the
+established half-EFB and stock performance profile measured **97.744% match-clock
+speed**, **29.333 mean unique presented FPS** over six complete windows (lowest
+28.6). The motor trace recorded nine genuine game-driven start/stop pairs; the
+implementation does not synthesize vibration events or periodically renew the motor.
+Ordinary in-game saves were isolated during QA.
+
+The published runtime uses the same pinned bases and a combined source patch for
+each dependency. Optional experimental graphics changes which did not produce a
+repeatable improvement are intentionally absent.
+
+Fresh dependency checkouts at the published revisions applied the combined patches twice without changes; all 15 patched source files matched the previously tested standalone sources after line-ending normalization. The clean ARM64 host build linked successfully, host pacing/retrace tests passed, and the ARM64 SDL virtual-controller regression passed. A private offscreen QEMU run generated its own translation from the user-provided disc, booted, and stopped normally. The fresh linked binary is not byte-identical to the earlier object-level hardware candidate; the native measurements above describe that source-equivalent prior build, rather than a new hardware measurement of this rebuilt ELF.

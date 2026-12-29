@@ -1,3 +1,5 @@
 # Keep every text file LF in the repository and on checkout, so patches apply
 # with plain `git apply` and recorded hashes verify on any platform.
 * text=auto eol=lf
+# Unified patches encode unchanged blank lines as one space.
+*.patch whitespace=-blank-at-eol
