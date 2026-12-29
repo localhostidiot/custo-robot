@@ -20,7 +20,7 @@ Copy the **contents of the new staging directory** `~/robo-port` to your games S
 
 Targets a flat 30 FPS while preserving the original match-clock speed where hardware permits. The default half-EFB profile is a performance option that trades image sharpness for speed; native 640x480 remains selectable. The original game's motor commands now drive rumble when SDL and the controller support it. The updated motor handling is timer-free and releases the motor on stop, controller removal, or normal exit.
 
-The current standalone runtime was tested on the GKD Pixel II with real four-robot Versus combat. An earlier build was also tested on the RG28XX/muOS; no claim is made that the latest change has been retested on that device. See [PERFORMANCE.md](PERFORMANCE.md) for measurements and limitations.
+The retained standalone motor update was tested on the GKD Pixel II with real four-robot Versus combat. This source update also backports Gekko's accepted graphics finish-ordering fix; it is a correctness change, not an FPS claim. The timing candidate passed four-player setup/menu/audio testing on GKD; full combat has not yet been rerun for the exact latest timing build. An earlier build was also tested on RG28XX/muOS; no claim is made that the latest change has been retested on that device. See [PERFORMANCE.md](PERFORMANCE.md) for measurements and limitations.
 
 ## Build
 
@@ -77,6 +77,19 @@ A controller-only synthetic test is available after preparing the pinned sources
     build-test/test-rumble
 
 Exit code 77 means virtual controllers are unavailable or physical controllers are attached; the synthetic test never drives physical controllers. Benchmark with FPS admission disabled to expose headroom and a second normal capped run to check real-world pacing; record actual match-clock speed and unique presented FPS separately. Keep game-derived captures/caches local.
+
+After the ARM64 build, run the independent GX finish-ordering regression using the newly built static libraries (no disc required):
+
+    cd build-arm64
+    aarch64-linux-gnu-g++ -std=c++17 -O2 \
+        -I../.deps/gc-recomp/runtime/include -I../.deps/starlet/include \
+        ../tests/gx_pending_finish_run.cpp -o test-gx-pending-finish \
+        gc-recomp/runtime/libgcrt.a starlet/src/gx/libstarlet_gx.a \
+        starlet/src/card/libstarlet_card.a starlet/src/dsp/libstarlet_dsp.a \
+        starlet/src/dsp/libstarlet_dsp_recording.a starlet/src/ios/libstarlet_ios.a \
+        starlet/src/disc/libstarlet_disc.a starlet/src/disc/libstarlet_zstd.a -ldl -pthread
+
+Run ./test-gx-pending-finish on ARM64 (use c++ instead of the cross compiler for a native ARM64 build). A cross-building workstation can run the binary through a configured ARM64 QEMU userspace. See [Gekko's upstream fix](https://github.com/Producdevity/gekko-recomp/commit/06584e451669f02ed22f8704247ac4fb86cf6487).
 
 ## Credits and license
 

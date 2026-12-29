@@ -61,3 +61,25 @@ each dependency. Optional experimental graphics changes which did not produce a
 repeatable improvement are intentionally absent.
 
 Fresh dependency checkouts at the published revisions applied the combined patches twice without changes; all 15 patched source files matched the previously tested standalone sources after line-ending normalization. The clean ARM64 host build linked successfully, host pacing/retrace tests passed, and the ARM64 SDL virtual-controller regression passed. A private offscreen QEMU run generated its own translation from the user-provided disc, booted, and stopped normally. The fresh linked binary is not byte-identical to the earlier object-level hardware candidate; the native measurements above describe that source-equivalent prior build, rather than a new hardware measurement of this rebuilt ELF.
+
+
+## December 29 — graphics finish-ordering correctness
+
+Backported the upstream GX draw-done sequencing mechanism and the accepted
+[Gekko v0.5.1 pending-gather fix](https://github.com/Producdevity/gekko-recomp/commit/06584e451669f02ed22f8704247ac4fb86cf6487)
+onto this port's older pinned runtime. The stock runtime failed the synthetic
+pending-gather and display-list lifetime regressions. The correction passed both
+plus FIFO and synchronization regressions in separate ARM64 QA.
+
+In the standalone source build, the bundled synthetic regression reported no
+early finish or pending gather and read the expected later list token (17). Fresh
+dependency setup succeeded twice, the ARM64 standalone runtime rebuilt from
+source, and a private offscreen ARM64 run translated the original local disc
+into 3,604 functions, booted, and exited normally. A separate native candidate
+passed four-player Customize, menu navigation and audio checks at the normal
+30 FPS limit. Actual four-player combat with the exact latest timing correction
+has not been completed; the December 28 battle benchmark is still the earlier
+standalone motor build, not a fresh measurement of this correction.
+
+No FPS improvement is claimed from the timing fix. Do not infer frame rate from
+the original game-clock speed or QEMU boot smoke.

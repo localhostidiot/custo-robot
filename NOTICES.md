@@ -15,3 +15,9 @@ The optional font download uses the Droid Sans–based replacement fonts from Do
 Custo Robot is an unofficial project. Custom Robo identifies the original game and disc this port supports. The game, its assets, and translated copies of its executable retain their own rights and are outside this project’s license. The build compiles the Starlet host program, and first launch creates a separate translation cache from the user’s own disc. Publication for this project is source-only.
 
 The December 24 source update uses the upstream Gekko Recomp and Starlet revisions above, with the port-specific changes in the two combined upstream-20261224 patches. Earlier patches are available in Git history but must not be applied alongside these. The source preparation script pins only these two combined patches.
+
+
+The GX pending-finish regression in tests/gx_pending_finish_run.cpp is the
+synthetic test from [Gekko Recomp commit 06584e4](https://github.com/Producdevity/gekko-recomp/commit/06584e451669f02ed22f8704247ac4fb86cf6487),
+licensed GPL-3.0-only with the upstream project. The older-runtime sequencing
+backport is provided in the port's Gekko patch. This test contains no game data.
