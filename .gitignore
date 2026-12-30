@@ -58,3 +58,7 @@ last-run*.log
 *.pyc
 
 /build-*.log
+
+/.deps-zyperos/
+*.state
+*.state.*

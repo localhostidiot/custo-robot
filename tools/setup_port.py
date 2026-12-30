@@ -85,10 +85,11 @@ def build(args):
     if PORT == "tales":
         prepared_tales()
     else:
-        run(sys.executable, ROOT / "tools/prepare.py")
-    build_dir = ROOT / "build-easy-arm64"
+        run(sys.executable, ROOT / "tools/prepare.py", *(["--zyperos-saves"] if args.zyperos_saves else []))
+    build_dir = ROOT / ("build-easy-zyperos" if args.zyperos_saves else "build-easy-arm64")
     config = ["cmake", "-S", ROOT, "-B", build_dir, "-G", "Ninja",
-              "-DCMAKE_BUILD_TYPE=Release"]
+              "-DCMAKE_BUILD_TYPE=Release",
+              "-DPORT_ZYPEROS_SAVES=" + ("ON" if args.zyperos_saves else "OFF")]
     if args.toolchain:
         config.append(f"-DCMAKE_TOOLCHAIN_FILE={args.toolchain}")
     elif not native:
@@ -146,6 +147,7 @@ def main():
                    help="select the controller defaults for your handheld")
     p.add_argument("--layout", choices=["muos", "zyperos", "paperplane", "portable"],
                    help="SD layout; defaults to muOS for RG28XX, ZyperOS for GKD and portable otherwise")
+    p.add_argument("--zyperos-saves", action="store_true", help="experimental optional ZyperOS checkpoint variant")
     p.add_argument("--check", action="store_true", help="validate inputs; no build, copy or download")
     args = p.parse_args()
     for name, value in vars(args).items():
@@ -153,6 +155,10 @@ def main():
             setattr(args, name, value.expanduser().resolve())
     output = args.output
     layout = args.layout or {"rg28xx": "muos", "gkd-pixel2": "zyperos", "generic": "portable"}[args.device]
+    if args.zyperos_saves and args.runtime:
+        fail("For the optional checkpoint variant, build through this script rather than supplying an unverified runtime. See README for manual staging.")
+    if args.zyperos_saves and (layout != "zyperos" or args.device != "gkd-pixel2"):
+        fail("--zyperos-saves requires --device gkd-pixel2 and the ZyperOS layout.")
     if output == ROOT or ROOT in output.parents or output.exists():
         fail("Choose a new staging directory outside the source repository.")
     if not output.parent.is_dir():
@@ -212,7 +218,7 @@ def main():
         (root / "bin").mkdir()
         copy_file(runtime, root / "bin" / TARGET, True)
         launcher = launches / "Custom Robo.sh"
-        code = (ROOT / "ports" / "Custom Robo.sh").read_text()
+        code = (ROOT / "ports" / ("Custom Robo ZyperOS.sh" if args.zyperos_saves else "Custom Robo.sh")).read_text()
         code = code.replace('root="$ports/custom-robo-starlet"', root_line)
         if layout != "zyperos" or args.device != "gkd-pixel2":
             # Do not apply the RK3326 clock profile on other OS/hardware.
@@ -261,6 +267,8 @@ def main():
         print("Copy contents of Ports to your configured Ports directory, preserving launcher and data folder together.")
     else:
         print("Copy the CONTENTS of this staging directory to the SD card's games partition root; preserve both directory paths.")
+    if args.zyperos_saves:
+        print("To enable checkpoint requests, manually add Custom Robo.sh to your compatible ZyperOS firmware portstates.txt. Do not modify system files automatically.")
     print("Never overwrite an existing port or saves without backing up.")
     print("First launch translates your own game locally; allow space for caches and saves.")
     print("Keep this staged folder, discs, executable and saves private. Do not publish them.")

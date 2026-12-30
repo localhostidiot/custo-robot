@@ -185,6 +185,12 @@ int choose(const std::string& path) {
 }
 } // namespace
 
+#ifdef PORT_ZYPEROS_SAVES
+void startup_settings_apply(const char* configuration_directory) {
+    apply(load(std::string(configuration_directory) + "/startup-settings.conf"));
+}
+#endif
+
 int startup_menu(const char* configuration_directory) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "Startup menu: %s\n", SDL_GetError());

@@ -20,7 +20,7 @@ Copy the **contents of the new staging directory** `~/robo-port` to your games S
 
 Targets a flat 30 FPS while preserving the original match-clock speed where hardware permits. The default half-EFB profile is a performance option that trades image sharpness for speed; native 640x480 remains selectable. The original game's motor commands now drive rumble when SDL and the controller support it. The updated motor handling is timer-free and releases the motor on stop, controller removal, or normal exit.
 
-The retained standalone motor update was tested on the GKD Pixel II with real four-robot Versus combat. This source update also backports Gekko's accepted graphics finish-ordering fix; it is a correctness change, not an FPS claim. The timing candidate passed four-player setup/menu/audio testing on GKD; full combat has not yet been rerun for the exact latest timing build. An earlier build was also tested on RG28XX/muOS; no claim is made that the latest change has been retested on that device. See [PERFORMANCE.md](PERFORMANCE.md) for measurements and limitations.
+The port was tested on GKD Pixel II and RG28XX/muOS. Latest cache scheduling was tested on the Pixel II in a real four-robot Versus match and is used by both source variants. The optional checkpoint variant is experimental and the exact fresh public package has not been retested on the RG28XX. See [PERFORMANCE.md](PERFORMANCE.md) for test scope and limitations.
 
 ## Build
 
@@ -30,7 +30,23 @@ Requires Git, Python 3, CMake, Ninja, C/C++ compiler, SDL2 and GLES development 
     cmake -S . -B build-arm64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/arm64-linux-gnu.cmake
     cmake --build build-arm64 --target custom-robo-starlet -j4
 
-For native ARM64, omit the toolchain option. The prepare tool fetches the pinned open-source dependencies and applies only the two combined 20261229 source patches. Previous patch history is accessible in earlier commits, but it is not applied to this build. No game files are fetched or needed to build the host runtime.
+For native ARM64, omit the toolchain option. The prepare tool fetches the pinned open-source dependencies and applies the pinned port and current renderer source patches. Previous patch history is accessible in earlier commits, but it is not applied to this build. No game files are fetched or needed to build the host runtime.
+
+## Optional ZyperOS save-state build (experimental)
+
+The regular build remains the default and uses ordinary GameCube memory-card saves. The optional build adds hooks for the experimental native-port checkpoint mechanism in compatible ZyperOS firmware. Do not rely on it as your only save. Stock ZyperOS 1.1.3 RC2 lists only Tile World as accepted; you must manually add `Custom Robo.sh` (the exact launcher filename) to the accepted port save-state list `portstates.txt`. Follow the firmware project's documentation, and use compatible firmware with the native port checkpoint SDL ABI and safe-swap support. This repository neither modifies firmware nor includes a firmware package, save states, custom SDL binaries or game files. The exact public build is not guaranteed compatible with every RC2 revision; normal memory-card saves stay separate.
+
+Build locally using your own disc image and a compatible target sysroot:
+
+    python3 tools/setup_port.py --disc ~/games/custom-robo.iso --output ~/robo-zyperos --device gkd-pixel2 --zyperos-saves
+
+Append the same cross-compiler options from Quick start if needed. Or build the separate dependency and output trees manually:
+
+    python3 tools/prepare.py --zyperos-saves
+    cmake -S . -B build-zyperos -G Ninja -DCMAKE_BUILD_TYPE=Release -DPORT_ZYPEROS_SAVES=ON -DCMAKE_TOOLCHAIN_FILE=cmake/arm64-linux-gnu.cmake
+    cmake --build build-zyperos --target custom-robo-starlet -j4
+
+For manual staging use the resulting `custom-robo-starlet` runtime and copy `ports/Custom Robo ZyperOS.sh` onto the SD card **as** `Roms/Ports/Custom Robo.sh`. Keep ordinary memory-card saves when upgrading. Process checkpoints depend on the exact binary and firmware and may not survive an update; do not load incompatible checkpoints. Use a fresh staging directory and do not overwrite either installation without backing up saves first. The optional launcher skips the separate startup SDL menu only while firmware checkpoint mode is active; it reads existing startup settings. Outside that mode it launches normally.
 
 ## Stage a fresh direct-ISO port
 
@@ -67,6 +83,8 @@ Native game-free pacing and retrace tests use synthetic clocks:
     c++ -std=c++17 -Isrc tests/pacing.cpp -o build-test/test-pacing
     build-test/test-retrace
     build-test/test-pacing
+    c++ -std=c++17 -pthread -I.deps/starlet/src/gx/gles tests/cache_scheduling.cpp -o build-test/test-cache
+    build-test/test-cache
     python3 tools/audit_source.py
 
 A controller-only synthetic test is available after preparing the pinned sources (SDL 2.24+ development headers and virtual-controller support required):

@@ -83,3 +83,10 @@ standalone motor build, not a fresh measurement of this correction.
 
 No FPS improvement is claimed from the timing fix. Do not infer frame rate from
 the original game-clock speed or QEMU boot smoke.
+
+
+## December 30 — cache scheduling and experimental checkpoint variant
+
+A four-robot native Pixel II comparison at the 30 FPS cap measured match-clock speed 95.96% versus 96.70% and 28.84 versus 28.96 newly drawn FPS. Measured buffer-name wait fell from 1.062 s to 0.681 s; long presentation gaps fell from 16/1442 to 10/1448. The separate uncapped measurements had different evolving AI workloads and are not an exact matched throughput comparison. No claim of full-speed operation in every fight is made.
+
+The hardware-tested checkpoint-capable predecessor completed a real battle quit-save in 17.864 s (~54.4 MB) and resumed the battle, sound and controls from cold. Normal memory-card save files remained unchanged. The public source now provides the separate optional checkpoint hooks; that exact fresh public raw-ISO package has not been validated on the handheld. It requires compatible save-state firmware. Both new source variants cross-compiled successfully with ARM64 GCC; synthetic pacing, retrace, shader pool and bounded wait tests passed.

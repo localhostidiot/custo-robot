@@ -13,6 +13,10 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef PORT_ZYPEROS_SAVES
+void startup_settings_apply(const char* configuration_directory);
+#endif
+
 namespace {
 bool trace_logic;
 bool show_speed;
@@ -60,7 +64,14 @@ bool auto_model_shadows_off() { return scaler.shadows_reduced; }
 
 int main(int argc, char** argv) {
     if (argc > 4 && std::strcmp(argv[4], "--setup") == 0) {
-        const int start = startup_menu(argv[3]);
+        int start = 1;
+        #ifdef PORT_ZYPEROS_SAVES
+        if (std::getenv("ZY_STATE_FDS")) {
+            startup_settings_apply(argv[3]);
+            std::fprintf(stderr,"Checkpoint mode: using saved startup settings without extra SDL context\n");
+        } else
+        #endif
+        start = startup_menu(argv[3]);
         if (start <= 0) return start < 0;
         for (int i = 4; i < argc; ++i) argv[i] = argv[i + 1];
         --argc;

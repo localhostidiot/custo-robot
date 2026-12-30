@@ -2,6 +2,7 @@
 """Fetch pinned host sources and apply the port's source patches."""
 
 import argparse
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,7 +16,7 @@ PINS = (
 )
 PATCHES = {
     "gc-recomp": ("gc-recomp-upstream-20261229.patch",),
-    "starlet": ("starlet-upstream-20261229.patch",),
+    "starlet": ("starlet-upstream-20261229.patch", "starlet-cache-scheduling.patch"),
 }
 
 
@@ -60,14 +61,26 @@ def apply_patch(path, patch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--deps", type=Path, default=ROOT / ".deps",
+    parser.add_argument("--zyperos-saves", action="store_true", help="prepare a separate experimental checkpoint build")
+    parser.add_argument("--deps", type=Path,
                         help="location of the pinned source checkouts")
-    deps = parser.parse_args().deps.resolve()
+    args = parser.parse_args()
+    deps = (args.deps or ROOT / (".deps-zyperos" if args.zyperos_saves else ".deps")).resolve()
+    series = dict(PATCHES)
+    if args.zyperos_saves:
+        series["gc-recomp"] += ("gc-recomp-zyperos-saves.patch",)
+        series["starlet"] += ("starlet-zyperos-saves.patch",)
+    stamp = deps / ".port-patch-series"
+    digest = hashlib.sha256(b"".join((ROOT / "patches" / p).read_bytes() for group in series.values() for p in group)).hexdigest()
+    if stamp.exists() and stamp.read_text().strip() != digest:
+        raise SystemExit(f"{deps} was prepared for another patch series. Use a fresh --deps directory.")
     for relative, url, commit in PINS:
         checkout(deps / relative, url, commit)
-    for relative, patches in PATCHES.items():
-        for patch in patches:
-            apply_patch(deps / relative, ROOT / "patches" / patch)
+    if not stamp.exists():
+        for relative, patches in series.items():
+            for patch in patches:
+                apply_patch(deps / relative, ROOT / "patches" / patch)
+        stamp.write_text(digest + "\n")
     print(f"Prepared open-source dependencies in {deps}")
 
 

@@ -1,0 +1,207 @@
+--- a/src/gx/gles/renderer.cpp
++++ b/src/gx/gles/renderer.cpp
+@@ -12,6 +12,10 @@
+ #include <chrono>
+ #include <condition_variable>
+ #include <cstdio>
++#include <cstdlib>
++#include <cerrno>
++#include <climits>
++#include <poll.h>
+ #include <deque>
+ #include <functional>
+ #include <exception>
+@@ -32,6 +36,46 @@
+ namespace starlet::gx {
+ using namespace gl;
+ namespace {
++std::atomic<bool> checkpoint_async_pipeline{false};
++thread_local bool checkpoint_gx_safe=false, checkpoint_gl_safe=false;
++}
++void checkpoint_pipeline_activate(bool on) { checkpoint_async_pipeline.store(on,std::memory_order_release); }
++void checkpoint_pipeline_mark_gx(bool on) { checkpoint_gx_safe=on; }
++bool checkpoint_pipeline_gate(void*) { return !checkpoint_async_pipeline.load(std::memory_order_acquire) || checkpoint_gl_safe; }
++namespace {
++// The firmware owns the request pipe and reads it at the start of SDL GL swap.
++// In a static screen the usual redundant-present shortcut would otherwise starve requests.
++// Inspect readiness only: never consume or alter the firmware protocol, never act on HUP alone.
++bool checkpoint_redraw_pending() {
++#ifdef __linux__
++    if (!std::getenv("GCRT_STATE_GX_WORKER")) return false;
++    const char* value=std::getenv("ZY_STATE_FDS");
++    if (!value || *value<'0' || *value>'9') return false;
++    char* end=nullptr; errno=0;
++    const long rd=std::strtol(value,&end,10);
++    if (errno || rd<0 || rd>INT_MAX || *end!=',' || end[1]<'0' || end[1]>'9') return false;
++    const long wr=std::strtol(end+1,&end,10);
++    if (errno || wr<0 || wr>INT_MAX || *end || rd==wr) return false;
++    pollfd p{static_cast<int>(rd),POLLIN,0};
++    return poll(&p,1,0)==1 && (p.revents & POLLIN);
++#else
++    return false;
++#endif
++}
++// At most one frame boundary may await completion; the following one must drain.
++} // namespace
++bool checkpoint_pipeline_pending() { return checkpoint_redraw_pending(); }
++namespace {
++unsigned checkpoint_finish_limit(bool bounded) {
++    if (!bounded) return 1;
++    const char* text=std::getenv("GCRT_STATE_FINISH_BOUNDARIES");
++    if (text && text[0]>='2' && text[0]<='6' && text[1]=='\0') return unsigned(text[0]-'0');
++    return 2;
++}
++bool checkpoint_boundary_due(unsigned& pending, unsigned limit) {
++    if (++pending < limit) return false;
++    pending=0; return true;
++}
+ bool signalled(GLenum status) { return status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED; }
+ // Mali builds a draw's programs while submitting it, so work behind uncached programs can take seconds.
+ // A failed wait, or a fence still pending after 30 s, is a lost GPU.
+@@ -313,6 +357,11 @@
+     std::vector<Texture> textures;
+     std::vector<Program> programs;
+     // GL thread. Fences of presented frames still on the GPU, oldest first.
++    // Checkpoint mode does not retain driver-owned GLsync across SDL serialization.
++    const bool checkpoint_mode = std::getenv("ZY_STATE_FDS") != nullptr;
++    const bool checkpoint_bounded_finish = checkpoint_mode && std::getenv("GCRT_STATE_BOUNDED_FINISH") && std::getenv("GCRT_STATE_CHECKPOINT_HOOK_READY");
++    const unsigned checkpoint_finish_boundaries=checkpoint_finish_limit(checkpoint_bounded_finish);
++    unsigned checkpoint_pending_boundaries=0;
+     std::deque<GLsync> frames;
+     unsigned frames_in_flight = 1;
+     std::array<GLint, 2> max_viewport{};
+@@ -500,6 +549,13 @@
+     static constexpr std::size_t snapshot_slots = 16;
+     std::array<std::atomic<std::uint64_t>, snapshot_slots> snapshot_generation{}, snapshot_readable{};
+     std::array<const std::uint8_t*, snapshot_slots> snapshot_pixels{};
++    std::array<std::vector<std::uint8_t>, snapshot_slots> checkpoint_snapshot_pixels;
++    void drop_snapshot_pixels(std::size_t i) {
++        if (!snapshot_pixels[i]) return;
++        if (checkpoint_mode) checkpoint_snapshot_pixels[i].clear();
++        else { glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshots[i].pack); glUnmapBuffer(GL_PIXEL_PACK_BUFFER); glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); }
++        snapshot_pixels[i] = nullptr;
++    }
+     // Set by the recording thread before the slot's generation is published. An empty region is the whole EFB.
+     std::array<EfbRegion, snapshot_slots> snapshot_region{};
+     std::array<std::size_t, snapshot_slots> snapshot_mapped_from{}, snapshot_mapped_bytes{};
+@@ -738,6 +794,7 @@
+         r->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+         if (!r->fence) throw std::runtime_error("write-back fence allocation failed");
+         fenced_readbacks.push_back(r);
++        if (checkpoint_mode) { collect_write_backs(r->last()); reuse_released_packs(); }
+         gl_check("texture-copy write-back readback");
+         write_back_issue_us.fetch_add(std::uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+@@ -798,8 +855,14 @@
+             glBindBuffer(GL_PIXEL_PACK_BUFFER, d.pack);
+             snapshot_pixels[it->index] = static_cast<const std::uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER,
+                 GLintptr(snapshot_mapped_from[it->index]), GLsizeiptr(snapshot_mapped_bytes[it->index]), GL_MAP_READ_BIT));
++            if (!snapshot_pixels[it->index]) throw std::runtime_error("EFB snapshot readback map failed");
++            if (checkpoint_mode) {
++                auto& owned = checkpoint_snapshot_pixels[it->index];
++                owned.assign(snapshot_pixels[it->index], snapshot_pixels[it->index] + snapshot_mapped_bytes[it->index]);
++                if (!glUnmapBuffer(GL_PIXEL_PACK_BUFFER)) throw std::runtime_error("checkpoint snapshot unmap failed");
++                snapshot_pixels[it->index] = owned.data();
++            }
+             glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+-            if (!snapshot_pixels[it->index]) throw std::runtime_error("EFB snapshot readback map failed");
+             glDeleteSync(d.ready); d.ready = nullptr;
+             snapshot_readable[it->index].store(it->generation, std::memory_order_release);
+             it = pending_reads.erase(it);
+@@ -1130,9 +1193,7 @@
+         if (offscreen_color) glDeleteTextures(1, &offscreen_color);
+         if (offscreen_depth) glDeleteTextures(1, &offscreen_depth);
+         for (const auto& x : xfbs) { glDeleteFramebuffers(1, &x.framebuffer); glDeleteTextures(1, &x.texture); }
+-        for (std::size_t i = 0; i < snapshots.size(); ++i) if (snapshot_pixels[i]) {
+-            glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshots[i].pack); glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+-        }
++        for (std::size_t i = 0; i < snapshots.size(); ++i) drop_snapshot_pixels(i);
+         for (const auto& r : fenced_readbacks) { glDeleteSync(r->fence); glDeleteBuffers(1, &r->pack); }
+         for (const auto& r : copier.queue) glDeleteBuffers(1, &r->pack);
+         for (const auto& b : released_packs) glDeleteBuffers(1, &b.first);
+@@ -2223,6 +2284,15 @@
+         }
+     }
+     void fence_frame() {
++        if (checkpoint_mode) {
++            if (!glGetString(GL_VERSION)) throw std::runtime_error("checkpoint frame has no current GLES context");
++            gl_check("checkpoint before frame finish");
++            if (checkpoint_boundary_due(checkpoint_pending_boundaries,checkpoint_finish_boundaries)) {
++                glFinish();
++                gl_check("checkpoint frame finish");
++            }
++            return;
++        }
+         const auto fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+         if (!fence) throw std::runtime_error("GLES frame fence allocation failed");
+         frames.push_back(fence);
+@@ -2980,7 +3050,7 @@
+             write_back->sequence = ++g.write_back_sequence;
+             write_back->token = token;
+             write_back->bytes = required;
+-            write_back->copier = g.submission.running;
++            write_back->copier = g.submission.running && !g.checkpoint_mode;
+             if (write_back->copier) g.start_copier();
+             write_back->packed = Impl::packs_bytes(p);
+             write_back->width = p.destination_width();
+@@ -3118,11 +3188,16 @@
+     if (g.direct) {
+         const auto* data = black ? nullptr : f.bytes.data;
+         const Impl::Presented next{data, data ? g.copy_serial(data) : 0, width, height, black};
+-        if (g.presented == next) return false;
++        if (g.presented == next && !checkpoint_redraw_pending()) return false;
+         g.presented = next;
+     }
+     sync_stats::Context ctx("gl: present");
+-    g.execute([&g, f, width, height, black] { g.present_gl(f, width, height, black); }, false);
++    const bool async=checkpoint_async_pipeline.load(std::memory_order_acquire);
++    const bool safe=async && checkpoint_gx_safe;
++    g.execute([&g, f, width, height, black, safe] {
++        struct SafeSwap { explicit SafeSwap(bool on){checkpoint_gl_safe=on;} ~SafeSwap(){checkpoint_gl_safe=false;} } gate(safe);
++        g.present_gl(f, width, height, black);
++    }, g.checkpoint_mode && (!async || safe));
+     if (g.direct) g.direct->next_frame();
+     return true;
+ }
+@@ -3271,10 +3346,7 @@
+                     [&](const Impl::PendingRead& r) { return r.index == index; }), g.pending_reads.end());
+             }
+             if (snapshot.texture && snapshot.scale != scale) {
+-                if (g.snapshot_pixels[index]) {
+-                    glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshot.pack); glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+-                    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); g.snapshot_pixels[index] = nullptr;
+-                }
++                g.drop_snapshot_pixels(index);
+                 glDeleteBuffers(1, &snapshot.pack); glDeleteFramebuffers(1, &snapshot.framebuffer); glDeleteTextures(1, &snapshot.texture);
+                 snapshot.pack = snapshot.framebuffer = snapshot.texture = 0;
+             }
+@@ -3292,8 +3364,8 @@
+                 glGenBuffers(1, &snapshot.pack); glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshot.pack);
+                 glBufferData(GL_PIXEL_PACK_BUFFER, g.snapshot_bytes(scale), nullptr, GL_STREAM_READ);
+             }
++            g.drop_snapshot_pixels(index);
+             glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshot.pack);
+-            if (g.snapshot_pixels[index]) { glUnmapBuffer(GL_PIXEL_PACK_BUFFER); g.snapshot_pixels[index] = nullptr; }
+             if (g.compute_readback) {
+                 glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+                 g.store_snapshot(snapshot, row0, row_count, column0, column_count);
+@@ -3319,6 +3391,7 @@
+             snapshot.ready = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+             if (!snapshot.ready) throw std::runtime_error("EFB snapshot fence allocation failed");
+             g.pending_reads.push_back({index, generation});
++            if (g.checkpoint_mode) g.collect_snapshots(static_cast<int>(index));
+             gl_check("EFB snapshot");
+         } catch (...) { g.failed = true; throw; }
+     }, false);
+@@ -3588,6 +3661,11 @@
+             if (d.fence) glDeleteSync(d.fence);
+             d.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+             if (!d.fence) throw std::runtime_error("EFB depth readback fence allocation failed");
++            if (g.checkpoint_mode) {
++                if (!retired(d.fence, GL_SYNC_FLUSH_COMMANDS_BIT, "checkpoint EFB depth"))
++                    throw std::runtime_error("checkpoint depth readback did not retire");
++                g.map_depth_readback(d);
++            }
+             gl_check("EFB depth readback");
+         } catch (...) { g.failed = true; throw; }
+     }, false);

@@ -14,13 +14,14 @@ APPROVED = set("""
 .gitattributes .gitignore CMakeLists.txt LICENSE NOTICES.md README.md PERFORMANCE.md dependencies.json station.cmake
 cmake/arm64-linux-gnu.cmake cmake/gcc-compat.hpp licenses/Dolphin-fonts.txt licenses/zstd.txt
 patches/gc-recomp-upstream-20261229.patch patches/starlet-upstream-20261229.patch
+patches/starlet-cache-scheduling.patch patches/starlet-zyperos-saves.patch patches/gc-recomp-zyperos-saves.patch
 src/field_budget.hpp src/fps_overlay.cpp src/fps_overlay.hpp src/frame_marker.cpp src/frame_policy.hpp src/gx_matrix.hpp src/main.cpp
 src/matrix_hook.cpp src/matrix_upload.cpp src/room_geometry.hpp src/startup_menu.cpp src/startup_menu.hpp src/try_concat.hpp
-src/upstream_wrappers.cpp src/vi_credit.hpp src/vi_hook.cpp src/world_skip.cpp tests/pacing.cpp tests/retrace.cpp tests/rumble.cpp tests/gx_pending_finish_run.cpp
+src/upstream_wrappers.cpp src/vi_credit.hpp src/vi_hook.cpp src/world_skip.cpp tests/pacing.cpp tests/retrace.cpp tests/rumble.cpp tests/gx_pending_finish_run.cpp tests/cache_scheduling.cpp
 tools/audit_source.py tools/fetch_fonts.py tools/prepare.py tools/setup_port.py
 ports/zyperos-existing-tree/README.md ports/zyperos-existing-tree/run-upstream-v2.sh
 ports/zyperos-existing-tree/install.sh ports/zyperos-existing-tree/rollback.sh
-""".split()) | {"ports/Custom Robo.sh"}
+""".split()) | {"ports/Custom Robo.sh", "ports/Custom Robo ZyperOS.sh"}
 
 PRIVATE_CONTENT = re.compile(
     r"(?mi)^(?:GIT binary patch|version https://git-lfs\.github\.com/spec/v1)|"

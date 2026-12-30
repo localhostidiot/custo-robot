@@ -1,0 +1,345 @@
+--- a/frontend/src/frontend.cpp
++++ b/frontend/src/frontend.cpp
+@@ -42,6 +42,7 @@
+ #include <cstring>
+ #include <functional>
+ #include <ctime>
++#include <dlfcn.h>
+ #include <memory>
+ #include <mutex>
+ #include <pthread.h>
+@@ -51,32 +52,130 @@
+ #include <sys/syscall.h>
+ #include <thread>
+ #include <unistd.h>
++#ifdef __GLIBC__
++#include <malloc.h>
++#include <fcntl.h>
++#endif
+ #include <vector>
+ 
++extern "C" void cr_drop_state_prelinked_programs();
++namespace starlet::gx { void checkpoint_pipeline_activate(bool); void checkpoint_pipeline_mark_gx(bool); bool checkpoint_pipeline_gate(void*); bool checkpoint_pipeline_pending(); }
+ namespace gcrt {
++void checkpoint_clock_pause(); void checkpoint_clock_resume(); void checkpoint_events_wake();
++void menu_clock_install(); void menu_clock_heartbeat(); std::uint64_t menu_clock_resume_generation(); std::uint64_t menu_clock_last_pause();
+ namespace {
+ 
+ namespace sg = starlet::gx;
+ 
+-std::uint64_t thread_cpu_ns() {
+-    timespec t;
+-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+-    return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
+-}
+-// Starlet's GL submission thread, known once it binds the context.
++thread_local std::uint64_t thread_cpu_offset=0;
++std::uint64_t process_cpu_offset=0, gl_cpu_offset=0;
++std::atomic<std::uint64_t> checkpoint_generation{0};
++bool checkpoint_gate_registered=false;
++std::uint64_t checkpoint_thread_cpu=0, checkpoint_process_cpu=0;
++std::uint64_t raw_cpu_ns(clockid_t id) {
++    timespec t{};
++    clock_gettime(id,&t);
++    return std::uint64_t(t.tv_sec)*1000000000ull + std::uint64_t(t.tv_nsec);
++}
++std::uint64_t thread_cpu_ns() { return raw_cpu_ns(CLOCK_THREAD_CPUTIME_ID)+thread_cpu_offset; }
++// Starlet's GL submission thread, recorded when it binds the context.
+ std::atomic<bool> gl_known{false};
+ pthread_t gl_pthread;
+ clockid_t gl_clock;
+ std::uint64_t gl_cpu_ns() {
+     if (!gl_known) return 0;
+-    timespec t;
+-    clock_gettime(gl_clock, &t);
+-    return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
+-}
+-std::uint64_t process_cpu_ns() {
+-    timespec t;
+-    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+-    return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
++    timespec t{};
++    if (clock_gettime(gl_clock, &t)!=0) return gl_cpu_offset;
++    return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec) + gl_cpu_offset;
++}
++std::uint64_t process_cpu_ns() { return raw_cpu_ns(CLOCK_PROCESS_CPUTIME_ID)+process_cpu_offset; }
++struct ZyperStatePart { const char* name; int order; void* ctx;
++    bool (*can)(void*,char*,size_t); bool (*let_go)(void*,const char*,char*,size_t); bool (*take_back)(void*,const char*,char*,size_t); };
++// Checkpoint-only heap release. No change to allocation policy or gameplay hot path.
++#ifdef __GLIBC__
++static std::uint64_t checkpoint_rss_bytes() {
++    int fd=open("/proc/self/statm",O_RDONLY|O_CLOEXEC);
++    if(fd<0)return 0;
++    char b[128]={}; const auto n=read(fd,b,sizeof b-1); close(fd);
++    if(n<=0)return 0;
++    char*end=nullptr; (void)std::strtoull(b,&end,10);
++    if(!end)return 0;
++    const auto pages=std::strtoull(end,nullptr,10);
++    const long pg=sysconf(_SC_PAGESIZE);
++    return pg>0?pages*std::uint64_t(pg):0;
++}
++static bool checkpoint_heap_trim(void*,const char*,char*,size_t) {
++    // The checkpoint gate is at a drained guest/GX boundary. SDL has already
++    // released GL (20), display (30) and pads (40). The process is not yet stopped
++    // by CRIU; glibc may safely lock its own arenas. Only free pages can be released.
++    const auto rss_before=checkpoint_rss_bytes();
++    const auto before=mallinfo2();
++    const auto start=std::chrono::steady_clock::now();
++    const int released=malloc_trim(0);
++    const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(
++        std::chrono::steady_clock::now()-start).count();
++    const auto rss_after=checkpoint_rss_bytes();
++    const auto after=mallinfo2();
++    std::fprintf(stderr,"Robo checkpoint heap trim: result=%d rss_before=%llu rss_after=%llu arena_before=%zu arena_after=%zu free_before=%zu free_after=%zu used_before=%zu used_after=%zu mmapped_before=%zu mmapped_after=%zu trim_us=%lld\n",
++        released,(unsigned long long)rss_before,(unsigned long long)rss_after,
++        before.arena,after.arena,before.fordblks,after.fordblks,before.uordblks,after.uordblks,before.hblkhd,after.hblkhd,(long long)elapsed);
++    return true;
++}
++#endif
++void register_checkpoint_clock() {
++    unsetenv("GCRT_STATE_CHECKPOINT_HOOK_READY");
++    if (!std::getenv("ZY_STATE_FDS")) return;
++    using Add=int(*)(const ZyperStatePart*);
++    auto add=reinterpret_cast<Add>(dlsym(RTLD_DEFAULT,"ZY_StateAdd"));
++    if (!add) { log("Checkpoint clock hook unavailable (non-RC1 SDL)\n"); return; }
++    // Order 10: freeze before GL release (20), resume only after display and GL are back.
++    ZyperStatePart part{"gekko-clock",10,nullptr,
++        [](void*,char*,size_t){return true;},
++        [](void*,const char*,char* why,size_t n){
++            if (std::getenv("GCRT_STATE_BOUNDED_FINISH")) {
++                if (!glGetString(GL_VERSION)) { std::snprintf(why,n,"gl checkpoint has no current context"); return false; }
++                auto err=glGetError();
++                if (err!=GL_NO_ERROR) { std::snprintf(why,n,"gl checkpoint before finish error %u",unsigned(err)); return false; }
++                glFinish(); err=glGetError();
++                if (err!=GL_NO_ERROR) { std::snprintf(why,n,"gl checkpoint finish error %u",unsigned(err)); return false; }
++            }
++            cr_drop_state_prelinked_programs();
++            checkpoint_thread_cpu=thread_cpu_ns(); checkpoint_process_cpu=process_cpu_ns();
++            checkpoint_clock_pause(); return true;
++        },
++        [](void*,const char*,char*,size_t){
++            thread_cpu_offset=checkpoint_thread_cpu-raw_cpu_ns(CLOCK_THREAD_CPUTIME_ID);
++            if (gl_known && std::getenv("GCRT_STATE_GL_WORKER")) {
++                gl_pthread=pthread_self();
++                if (pthread_getcpuclockid(gl_pthread,&gl_clock)==0) gl_cpu_offset=thread_cpu_offset;
++                else gl_known=false;
++            }
++            process_cpu_offset=checkpoint_process_cpu-raw_cpu_ns(CLOCK_PROCESS_CPUTIME_ID);
++            checkpoint_clock_resume(); checkpoint_events_wake();
++            checkpoint_generation.fetch_add(1,std::memory_order_release);
++            log("Checkpoint clock resumed: guest deadlines and CPU counters rebased\n"); return true;
++        }};
++    if (add(&part)) fatal("Cannot register checkpoint clock hook");
++#ifdef __GLIBC__
++    const char* trim=std::getenv("GCRT_STATE_HEAP_TRIM");
++    if(trim && std::strcmp(trim,"1")==0) {
++        // High order runs after each SDL resource-release participant.
++        const ZyperStatePart heap{"gekko-heap-trim",50,nullptr,
++            [](void*,char*,size_t){return true;}, checkpoint_heap_trim,
++            [](void*,const char*,char*,size_t){return true;}};
++        if(add(&heap)) log("Optional checkpoint heap trim unavailable; continuing original checkpoint path\n");
++        else log("Checkpoint heap trim enabled only at released checkpoint boundary\n");
++    }
++#endif
++    setenv("GCRT_STATE_CHECKPOINT_HOOK_READY","1",1);
++    if (std::getenv("GCRT_STATE_ASYNC_PRESENT")) {
++        using Gate=void(*)(bool(*)(void*),void*);
++        auto gate=reinterpret_cast<Gate>(dlsym(RTLD_DEFAULT,"ZY_StateSetGate"));
++        if (gate) { gate(sg::checkpoint_pipeline_gate,nullptr); checkpoint_gate_registered=true; }
++        else log("Checkpoint safe-swap gate unavailable; keeping synchronous barriers\n");
++    }
++    log("Checkpoint clock hook registered\n");
++    if (std::getenv("GCRT_STATE_BOUNDED_FINISH")) log("Checkpoint bounded GPU finish: drain every second boundary and before serialization\n");
+ }
+ 
+ // CPU time in the GX backend, on whichever thread runs it.
+@@ -386,7 +485,14 @@
+ struct Audio {
+     starlet::host::AudioOutput output;
+     bool reported = false;
++    std::uint64_t resume_seen=0;
+     void push(const std::int16_t* samples, std::size_t frames, unsigned rate) {
++        const auto resumed=menu_clock_resume_generation();
++        if (resumed!=resume_seen) {
++            resume_seen=resumed;
++            if (output.is_open()) { log("Menu resume: reopening ALSA audio and priming fresh samples\n"); output.close(); }
++            reported=false;
++        }
+         if (!output.is_open() || output.sample_rate() != rate) {
+             output.close();
+             output.open_push(rate);
+@@ -748,6 +854,8 @@
+ #endif
+ 
+     Display display(game.title, windowed);
++    register_checkpoint_clock();
++    if (std::getenv("ZY_STATE_FDS")) menu_clock_install();
+     pads.open_controllers();
+     log("%s: GL renderer %s, %s\n", game.title, glGetString(GL_RENDERER), glGetString(GL_VERSION));
+     int width = 0, height = 0;
+@@ -779,6 +887,9 @@
+     // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
+     limits.direct.snapshot_scale = 1;
+     limits.direct.program_cache = cache;
++    // Save-state SDL can reconstruct its one managed context, not raw EGL compiler contexts.
++    limits.direct.background_programs = !std::getenv("ZY_STATE_FDS");
++    if (!limits.direct.background_programs) log("Checkpoint mode: shader cache retained; raw compiler contexts disabled\n");
+     if (const char* width = std::getenv("GCRT_WORLD_WIDTH")) {
+         if (!std::strcmp(width,"320") || !std::strcmp(width,"240") || !std::strcmp(width,"160") || !std::strcmp(width,"auto")) {
+             if (!std::getenv("GCRT_SHADING_EXACT")) limits.render_divisor = 2;
+@@ -832,6 +943,19 @@
+     if (draw_rate) log("GX: at most %u frames drawn per second\n", draw_rate);
+     static TimedBackend backend(starlet_backend(&adapter, gx));
+     // GCRT_GX_INLINE=1 decodes on the guest thread, GCRT_GL_INLINE=1 makes the GL calls there or on the GX thread.
++    const bool state_parallel = std::getenv("ZY_STATE_FDS") && std::getenv("GCRT_STATE_GX_WORKER");
++    const bool state_gl_worker = state_parallel && std::getenv("GCRT_STATE_GL_WORKER");
++    const bool state_async = state_gl_worker && checkpoint_gate_registered;
++    if (std::getenv("ZY_STATE_FDS")) {
++        if (!state_parallel) setenv("GCRT_GX_INLINE", "1", 1);
++        else unsetenv("GCRT_GX_INLINE");
++        if (state_gl_worker) unsetenv("GCRT_GL_INLINE");
++        else setenv("GCRT_GL_INLINE", "1", 1);
++        setenv("GCRT_PRESENT_INLINE", "1", 1);
++    }
++    if (state_parallel) log("Checkpoint GX worker: presentation is a synchronous guest barrier\n");
++    if (state_gl_worker) log("Checkpoint GL worker: single context, synchronous nested barrier\n");
++    if (state_async) log("Checkpoint safe-swap gate: asynchronous normal presentation, synchronous requested checkpoint\n");
+     const bool gx_thread = !std::getenv("GCRT_GX_INLINE");
+     const bool present_thread = game.present_thread && !std::getenv("GCRT_GL_INLINE") && !std::getenv("GCRT_PRESENT_INLINE");
+     const SDL_GLContext presenter = present_thread ? display.presenter() : nullptr;
+@@ -906,6 +1030,12 @@
+             raised = true;
+             raise_guest_priority();
+         }
++        if (std::getenv("ZY_STATE_FDS")) {
++            menu_clock_heartbeat();
++            static std::uint64_t noted=0;
++            const auto resumed=menu_clock_resume_generation();
++            if (resumed!=noted) { noted=resumed; checkpoint_events_wake(); log("Menu resume: removed %.1f ms of paused wall time\n",menu_clock_last_pause()/1e6); }
++        }
+         poll_quit(pads);
+         pads.update();
+         if (game.retrace) game.retrace(field);
+@@ -920,8 +1050,12 @@
+         int dw = 0, dh = 0;
+         SDL_GL_GetDrawableSize(display.window, &dw, &dh);
+         // Preserve the 30 Hz presentation gate and use the new renderer’s last actual XFB.
+-        gx_post([vi_xfb = xfb, dw, dh, field, fields_per_present = game.fields_per_present, &last_present_field] {
+-            if (last_present_field && field - last_present_field < fields_per_present) return;
++        const bool state_request = state_async && sg::checkpoint_pipeline_pending();
++        auto present_task = [vi_xfb = xfb, dw, dh, field, fields_per_present = game.fields_per_present, &last_present_field, state_gl_worker, state_request] {
++            // A requested checkpoint must be serviced even on an unchanged/static field.
++            if (!state_request && last_present_field && field - last_present_field < fields_per_present) return;
++            struct MarkSafe { explicit MarkSafe(bool b){sg::checkpoint_pipeline_mark_gx(b);} ~MarkSafe(){sg::checkpoint_pipeline_mark_gx(false);} } mark(state_request);
++            const auto generation = checkpoint_generation.load(std::memory_order_acquire);
+             std::uint64_t t = thread_cpu_ns();
+             const std::uint32_t xfb = shown_xfb(vi_xfb);
+             int w = 0, h = 0;
+@@ -935,8 +1069,17 @@
+                 presented = renderer.present_framebuffer({}, dw, dh, true);
+             }
+             if (presented) last_present_field = field;
++            if (state_gl_worker && checkpoint_generation.load(std::memory_order_acquire)!=generation)
++                thread_cpu_offset=t-raw_cpu_ns(CLOCK_THREAD_CPUTIME_ID);
+             gx_cpu_ns += thread_cpu_ns() - t;
+-        });
++        };
++        if (state_parallel && (!state_async || state_request)) {
++            const auto generation = checkpoint_generation.load(std::memory_order_acquire);
++            const auto cpu_before = thread_cpu_ns();
++            gx_call(present_task);
++            if (checkpoint_generation.load(std::memory_order_acquire) != generation)
++                thread_cpu_offset=cpu_before-raw_cpu_ns(CLOCK_THREAD_CPUTIME_ID);
++        } else gx_post(present_task);
+         // Fields between new display copies, as the screen shows them.
+         static std::uint64_t paced_copies = 0, paced_field = 0;
+         static unsigned slowest = 0, late = 0, paced = 0;
+@@ -1019,6 +1162,7 @@
+     };
+     std::string error;
+     pads.start = now_ns();
++    sg::checkpoint_pipeline_activate(state_async);
+     boot(options, error);
+     log("%s: %s\n", game.title, error.c_str());
+     return 1;
+--- a/runtime/src/cpu.cpp
++++ b/runtime/src/cpu.cpp
+@@ -1,4 +1,5 @@
+ #include <atomic>
++#include <csignal>
+ #include "gcrt/runtime.hpp"
+ 
+ #include <algorithm>
+@@ -73,11 +74,58 @@
+ }
+ bool virtual_time = false;
+ 
++namespace {
++std::atomic<std::uint64_t> checkpoint_offset{0}, checkpoint_frozen{0};
++std::atomic<bool> checkpoint_paused{false};
++std::atomic<std::uint64_t> menu_last_retrace{0}, menu_prev_retrace{0}, menu_resume_gen{0}, menu_pause_ns{0};
++static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
++std::uint64_t raw_monotonic() {
++    timespec t{};
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
++}
++}
+ std::uint64_t now_ns() {
+     if (virtual_time) return virtual_base + (gc_steps - counted_steps) * kStepNs;
+-    timespec t;
+-    clock_gettime(CLOCK_MONOTONIC, &t);
+-    return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
++    if (checkpoint_paused.load(std::memory_order_acquire)) return checkpoint_frozen.load(std::memory_order_relaxed);
++    return raw_monotonic() + checkpoint_offset.load(std::memory_order_relaxed);
++}
++void menu_clock_heartbeat() {
++    const auto now=raw_monotonic();
++    menu_prev_retrace.store(menu_last_retrace.exchange(now,std::memory_order_relaxed),std::memory_order_relaxed);
++}
++std::uint64_t menu_clock_resume_generation() { return menu_resume_gen.load(std::memory_order_acquire); }
++std::uint64_t menu_clock_last_pause() { return menu_pause_ns.load(std::memory_order_relaxed); }
++void menu_clock_install() {
++    struct sigaction action{};
++    sigemptyset(&action.sa_mask);
++    action.sa_flags=SA_RESTART;
++    action.sa_handler=[](int) {
++        if (checkpoint_paused.load(std::memory_order_acquire) || virtual_time) return;
++        const auto now=raw_monotonic();
++        auto last=menu_last_retrace.load(std::memory_order_relaxed);
++        const auto previous=menu_prev_retrace.load(std::memory_order_relaxed);
++        if (last && previous && now>=last && now-last<50000000ull && last>previous && last-previous>100000000ull) last=previous;
++        if (last && now>last && now-last>100000000ull) {
++            // The firmware explicitly SIGSTOPs the group. Preserve one normal field, not the menu's elapsed wall time.
++            const auto gap=now-last-16666667ull;
++            checkpoint_offset.fetch_sub(gap,std::memory_order_relaxed);
++            menu_pause_ns.store(gap,std::memory_order_relaxed);
++        } else return; // Internal short SIGCONT probes are not a user menu pause.
++        menu_last_retrace.store(now,std::memory_order_relaxed);
++        menu_prev_retrace.store(now,std::memory_order_relaxed);
++        menu_resume_gen.fetch_add(1,std::memory_order_release);
++    };
++    if (sigaction(SIGCONT,&action,nullptr)==0) menu_clock_heartbeat();
++}
++void checkpoint_clock_pause() {
++    checkpoint_frozen.store(now_ns(),std::memory_order_relaxed);
++    checkpoint_paused.store(true,std::memory_order_release);
++}
++void checkpoint_clock_resume() {
++    checkpoint_offset.store(checkpoint_frozen.load(std::memory_order_relaxed)-raw_monotonic(),std::memory_order_relaxed);
++    menu_clock_heartbeat();
++    checkpoint_paused.store(false,std::memory_order_release);
+ }
+ 
+ void advance_virtual_time(std::uint64_t to_ns) {
+--- a/runtime/src/events.cpp
++++ b/runtime/src/events.cpp
+@@ -54,6 +54,8 @@
+     }
+ }
+ } // namespace
++
++void checkpoint_events_wake() { timer_cv.notify_all(); guest_cv.notify_all(); }
+ 
+ EventId schedule_at(std::uint64_t when_ns, std::function<void()> fn) {
+     std::lock_guard<std::mutex> lock(mu);
